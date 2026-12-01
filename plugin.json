@@ -1,0 +1,13 @@
+{
+  "name": "agy-pilot",
+  "displayName": "AGY Pilot",
+  "version": "1.2.2",
+  "description": "All-in-one Session, Quota & Cost Copilot for Antigravity: 5h/7d live quotas, context health, model value advisor, RMB/USD cost breakdown, and one-click session handoff.",
+  "author": "FengXiaohub",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open AGY Pilot to check my quota, context health, and session cost",
+    "Check whether my current model choice is cost-effective",
+    "Help me hand off or compress the current conversation"
+  ]
+}

@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AGY Pilot</title>
+  <script src="/preload.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:ROND,opsz,slnt,wdth,wght@0..100,6..144,-10..0,92..100,100..1000&family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&display=swap">
+  <link rel="stylesheet" href="/styles.css?v=1.2.2">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-logo" width="16" height="16" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+        <path d="M26 88 A44 44 0 1 1 102 88" stroke="#2563EB" stroke-width="12" stroke-linecap="round"/>
+        <path d="M64 20 A44 44 0 0 1 102 88" stroke="#10B981" stroke-width="12" stroke-linecap="round"/>
+        <line x1="64" y1="74" x2="88" y2="46" stroke="#2563EB" stroke-width="10" stroke-linecap="round"/>
+        <circle cx="64" cy="74" r="10" fill="#10B981"/>
+      </svg>
+      <span class="brand-title">AGY Pilot</span>
+      <span id="live-dot" class="live-dot" title="Live"></span>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="segmented" role="group" aria-label="Currency">
+        <button type="button" class="seg-btn" data-currency="cny">¥</button>
+        <button type="button" class="seg-btn" data-currency="usd">$</button>
+      </div>
+      <div class="segmented" role="group" aria-label="Language">
+        <button type="button" class="seg-btn" data-lang="zh">中</button>
+        <button type="button" class="seg-btn" data-lang="en">EN</button>
+      </div>
+      <button type="button" id="refresh-btn" class="icon-btn" title="Refresh" aria-label="Refresh">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/>
+          <path d="M13.5 2.5v2.75H10.75"/>
+        </svg>
+      </button>
+      <div class="help-wrap">
+        <button type="button" id="help-btn" class="icon-btn" title="Help" aria-label="Help" aria-expanded="false">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="6"/>
+            <path d="M6.3 6.2a1.8 1.8 0 0 1 3.4.7c0 1.1-1.7 1.4-1.7 2.4"/>
+            <circle cx="8" cy="11.6" r="0.6" fill="currentColor" stroke="none"/>
+          </svg>
+        </button>
+        <div id="help-popover" class="help-popover hidden" role="dialog" aria-label="Quick Guide"></div>
+      </div>
+    </div>
+  </header>
+
+  <div id="loading" class="loading" aria-live="polite" aria-busy="true">
+    <div class="skel-row">
+      <span class="skel" style="height: 44px; flex: 1"></span>
+      <span class="skel" style="height: 44px; flex: 1"></span>
+    </div>
+    <span class="skel" style="height: 28px; width: 55%"></span>
+    <span class="skel" style="height: 8px; width: 100%; border-radius: 999px"></span>
+    <div class="skel-row">
+      <span class="skel" style="height: 32px; flex: 1"></span>
+      <span class="skel" style="height: 32px; flex: 1"></span>
+      <span class="skel" style="height: 32px; flex: 1"></span>
+    </div>
+    <span class="skel" style="height: 96px; width: 100%"></span>
+    <span class="skel" style="height: 140px; width: 100%"></span>
+  </div>
+
+  <main id="dashboard" class="panel hidden">
+    <!-- Band 1: Minimalist Quota Strip -->
+    <section id="sec-quota" class="band quota-band" aria-label="Quota pools">
+      <div id="quota-cols" class="quota-cols"></div>
+      <div id="quota-status" class="quota-status hidden"></div>
+    </section>
+
+    <!-- Band 2: Context Health, 3 Core Actions & Composition -->
+    <section class="band context-band" aria-labelledby="ctx-pct">
+      <div id="ctx-hero" class="ctx-hero">
+        <div class="ctx-hero-top">
+          <div class="ctx-hero-left">
+            <span id="ctx-pct" class="ctx-pct num">0%</span>
+            <span id="ctx-status-badge" class="turns-badge num hidden"></span>
+          </div>
+          <div class="ctx-hero-right">
+            <span id="ctx-ratio" class="ctx-ratio num">0 / 512k</span>
+            <div class="segmented icon-seg" role="group" aria-label="Visualization mode">
+              <button type="button" id="ctx-bar-btn" class="seg-btn icon-seg-btn" data-ctxview="bar" aria-label="Bar view" title="Bar">
+                <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+                  <rect x="1.5" y="5.5" width="4.5" height="3" rx="1" fill="currentColor"/>
+                  <rect x="6.75" y="5.5" width="3" height="3" rx="1" fill="currentColor" opacity="0.62"/>
+                  <rect x="10.5" y="5.5" width="2" height="3" rx="1" fill="currentColor" opacity="0.3"/>
+                </svg>
+              </button>
+              <button type="button" id="ctx-grid-btn" class="seg-btn icon-seg-btn" data-ctxview="grid" aria-label="Grid view" title="Grid">
+                <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+                  <rect x="1.5" y="3.5" width="3" height="3" rx="0.6" fill="currentColor"/>
+                  <rect x="5.5" y="3.5" width="3" height="3" rx="0.6" fill="currentColor" opacity="0.68"/>
+                  <rect x="9.5" y="3.5" width="3" height="3" rx="0.6" fill="currentColor" opacity="0.32"/>
+                  <rect x="1.5" y="7.5" width="3" height="3" rx="0.6" fill="currentColor"/>
+                  <rect x="5.5" y="7.5" width="3" height="3" rx="0.6" fill="currentColor" opacity="0.68"/>
+                  <rect x="9.5" y="7.5" width="3" height="3" rx="0.6" fill="currentColor" opacity="0.32"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ctx-viz-wrap">
+          <div id="ctx-bar-shell" class="bar-shell">
+            <div id="ctx-bar" class="bar-track" role="img" aria-label="Context composition bar"></div>
+            <span class="bar-threshold" aria-hidden="true"></span>
+          </div>
+          <div id="ctx-grid" class="cell-grid hidden" role="img" aria-label="Context cell grid"></div>
+        </div>
+
+        <div id="ctx-meta" class="ctx-meta num"></div>
+      </div>
+
+      <!-- 3 Side-by-Side Core Actions -->
+      <div class="action-group">
+        <div class="action-bar-3">
+          <button type="button" id="btn-handoff-primary" class="btn-action" data-hint-key="handoff">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.5 3.5h3v3"/>
+              <path d="M12.5 3.5L7.5 8.5"/>
+              <path d="M12.5 9.5v2a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 3.5 11.5v-6A1.5 1.5 0 0 1 5 4h2"/>
+            </svg>
+            <span id="btn-handoff-label"></span>
+          </button>
+
+          <button type="button" id="btn-new-blank" class="btn-action" data-hint-key="blank">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 3.5v9"/>
+              <path d="M3.5 8h9"/>
+            </svg>
+            <span id="btn-blank-label"></span>
+          </button>
+
+          <button type="button" id="btn-compact" class="btn-action" data-hint-key="compact">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5.5 5.5v-2A1 1 0 0 1 6.5 2.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2"/>
+              <rect x="2.5" y="5.5" width="8" height="8" rx="1.2"/>
+            </svg>
+            <span id="btn-compact-label"></span>
+          </button>
+        </div>
+        <div id="action-why" class="action-why"></div>
+      </div>
+
+      <div id="action-toast" class="action-toast hidden" role="status"></div>
+
+      <!-- Context Breakdown Rows -->
+      <div id="ctx-rows" class="cat-list"></div>
+
+      <!-- Technical Details Accordion -->
+      <details id="ctx-details" class="acc hidden">
+        <summary class="acc-head">
+          <svg class="chev" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+          <span id="ctx-details-summary" class="acc-title"></span>
+          <span id="ctx-details-count" class="acc-count num"></span>
+        </summary>
+        <div id="ctx-details-body" class="acc-body"></div>
+      </details>
+    </section>
+
+    <!-- Band 3: Full Usage & Cost Analytics -->
+    <section class="band usage-band" aria-labelledby="sec-usage-title">
+      <div class="usage-header">
+        <h2 id="sec-usage-title" class="sec-heading"></h2>
+        <div id="fx-wrap" class="fx-wrap">
+          <button type="button" id="fx-trigger" class="fx-trigger num" title="Click to adjust USD/CNY rate"></button>
+          <div id="fx-editor" class="fx-editor hidden">
+            <span class="fx-prefix">1 USD = ¥</span>
+            <input id="fx-input" class="fx-input num" type="number" step="0.01" min="0.1" max="100" inputmode="decimal">
+            <button type="button" id="fx-save" class="fx-btn primary"></button>
+            <button type="button" id="fx-reset" class="fx-btn"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="usage-toolbar">
+        <label class="scope-wrap" id="scope-wrap">
+          <select id="scope-select" class="scope-select" aria-label="Scope">
+            <option value="all">All usage</option>
+          </select>
+          <svg class="scope-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M3 4.5 6 7.5 9 4.5"/>
+          </svg>
+        </label>
+
+        <div class="usage-toolbar-right">
+          <div class="segmented" role="group" aria-label="Time window">
+            <button type="button" class="seg-btn" data-period="24h">24h</button>
+            <button type="button" class="seg-btn" data-period="7d">7d</button>
+            <button type="button" class="seg-btn" data-period="30d">30d</button>
+            <button type="button" class="seg-btn" data-period="90d">90d</button>
+          </div>
+          <div class="segmented" role="group" aria-label="Primary metric">
+            <button type="button" id="metric-tokens-btn" class="seg-btn" data-metric="tokens"></button>
+            <button type="button" id="metric-cost-btn" class="seg-btn" data-metric="cost"></button>
+          </div>
+        </div>
+      </div>
+
+      <div id="usage-content">
+        <!-- Compact Balanced 2-Column Summary: Tokens (Left) | Cost & Savings (Right) -->
+        <div id="usage-totals" class="usage-summary"></div>
+
+        <!-- Official-Order Model Filter Chips (All + Named Models) + Area Trend Chart -->
+        <div class="chart-block">
+          <div class="chart-head">
+            <div id="family-chips" class="family-chips"></div>
+          </div>
+          <div id="chart-stage" class="chart-stage">
+            <svg id="area-chart" class="area-chart" viewBox="0 0 560 140" preserveAspectRatio="none" role="img" aria-label="Usage trend"></svg>
+            <div id="chart-tooltip" class="chart-tooltip hidden" role="status" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <!-- Breakdown Table (Model / Project / Session / Day) -->
+        <div class="breakdown-block">
+          <div class="breakdown-head">
+            <span id="breakdown-heading" class="sub-heading"></span>
+            <div class="segmented" role="group" aria-label="Breakdown grouping">
+              <button type="button" id="tab-model-btn" class="seg-btn" data-bdtab="model"></button>
+              <button type="button" id="tab-project-btn" class="seg-btn" data-bdtab="project"></button>
+              <button type="button" id="tab-session-btn" class="seg-btn" data-bdtab="session"></button>
+              <button type="button" id="tab-time-btn" class="seg-btn" data-bdtab="time"></button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="breakdown-table">
+              <thead>
+                <tr>
+                  <th class="col-rank" scope="col">#</th>
+                  <th id="col-primary" scope="col"></th>
+                  <th id="col-num-1" class="col-num" scope="col"></th>
+                  <th id="col-share" class="col-num col-share-hide" scope="col"></th>
+                  <th id="col-num-2" class="col-num" scope="col"></th>
+                </tr>
+              </thead>
+              <tbody id="breakdown-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="usage-empty" class="empty-inline hidden"></div>
+    </section>
+  </main>
+
+  <script src="/app.js?v=1.2.2"></script>
+</body>
+</html>

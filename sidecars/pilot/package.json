@@ -1,0 +1,6 @@
+{
+  "name": "agy_pilot",
+  "version": "1.2.2",
+  "type": "module",
+  "description": "AGY Pilot unified sidecar for Antigravity quotas, context health, model value advice, and session handoff"
+}
