@@ -5,10 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AGY Pilot</title>
   <script src="/preload.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:ROND,opsz,slnt,wdth,wght@0..100,6..144,-10..0,92..100,100..1000&family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&display=swap">
-  <link rel="stylesheet" href="/styles.css?v=1.2.2">
+  <link rel="stylesheet" href="/styles.css?v=1.3.0">
 </head>
 <body>
   <header class="topbar">
@@ -168,14 +165,25 @@
     <section class="band usage-band" aria-labelledby="sec-usage-title">
       <div class="usage-header">
         <h2 id="sec-usage-title" class="sec-heading"></h2>
-        <div id="fx-wrap" class="fx-wrap">
-          <button type="button" id="fx-trigger" class="fx-trigger num" title="Click to adjust USD/CNY rate"></button>
-          <div id="fx-editor" class="fx-editor hidden">
-            <span class="fx-prefix">1 USD = ¥</span>
-            <input id="fx-input" class="fx-input num" type="number" step="0.01" min="0.1" max="100" inputmode="decimal">
-            <button type="button" id="fx-save" class="fx-btn primary"></button>
-            <button type="button" id="fx-reset" class="fx-btn"></button>
+        <div class="usage-header-right">
+          <div id="fx-wrap" class="fx-wrap">
+            <button type="button" id="fx-trigger" class="fx-trigger num" title="Click to adjust USD/CNY rate"></button>
+            <div id="fx-editor" class="fx-editor hidden">
+              <span class="fx-prefix">1 USD = ¥</span>
+              <input id="fx-input" class="fx-input num" type="number" step="0.01" min="0.1" max="100" inputmode="decimal">
+              <button type="button" id="fx-save" class="fx-btn primary"></button>
+              <button type="button" id="fx-reset" class="fx-btn"></button>
+              <button type="button" id="fx-sync" class="fx-btn" title="Sync API reference rates"></button>
+            </div>
           </div>
+          <button type="button" id="share-card-btn" class="share-trigger" title="Share usage & savings card">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 2.5v7.5"/>
+              <path d="M5 5.5 8 2.5l3 3"/>
+              <path d="M3 10.5v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2"/>
+            </svg>
+            <span id="share-card-label"></span>
+          </button>
         </div>
       </div>
 
@@ -251,6 +259,28 @@
     </section>
   </main>
 
-  <script src="/app.js?v=1.2.2"></script>
+  <div id="share-modal" class="share-modal hidden" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+    <div class="share-sheet">
+      <div class="share-head">
+        <span id="share-modal-title" class="share-title"></span>
+        <button type="button" id="share-close" class="icon-btn" aria-label="Close">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8"/>
+          </svg>
+        </button>
+      </div>
+      <div class="share-canvas-wrap">
+        <canvas id="share-canvas"></canvas>
+      </div>
+      <div id="share-feedback" class="share-feedback hidden" role="status"></div>
+      <div class="share-actions">
+        <button type="button" id="share-copy-img" class="btn-action rec-primary"></button>
+        <button type="button" id="share-download-img" class="btn-action"></button>
+        <button type="button" id="share-copy-text" class="btn-action"></button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js?v=1.3.0"></script>
 </body>
 </html>

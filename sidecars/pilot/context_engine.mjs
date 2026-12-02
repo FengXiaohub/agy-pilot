@@ -10,188 +10,27 @@
 
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  decodeProtoFields,
+  getOfficialCatalogState,
+  isConcreteModelSlug,
+  lookupDynamicMaxTokens,
+  lookupModelSlugById,
+  lookupOfficialDisplayName,
+  mapPlaceholderEnumToSlug,
+  normalizeModelSlug,
+  protoBytes,
+  protoNested,
+  protoNum,
+  protoText,
+} from './model_catalog.mjs';
 
 export const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_FIND_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 export const DEFAULT_CONTEXT_LIMIT = 1048576; // 1M tokens
-
-const MODEL_IDS = {
-  246: 'gemini-2.5-pro',
-  312: 'gemini-2.5-flash',
-  313: 'gemini-2.5-flash-thinking',
-  329: 'gemini-2.5-flash-thinking',
-  330: 'gemini-2.5-flash-lite',
-  281: 'claude-sonnet-4',
-  282: 'claude-sonnet-4',
-  290: 'claude-opus-4',
-  291: 'claude-opus-4',
-  333: 'claude-sonnet-4-5',
-  334: 'claude-sonnet-4-5',
-  340: 'claude-haiku-4-5',
-  341: 'claude-haiku-4-5',
-  342: 'gpt-oss-120b-medium',
-  1016: 'gemini-3.1-pro',
-  1018: 'gemini-3-flash-preview',
-  1020: 'gemini-3.5-flash-medium',
-  1021: 'gemini-3.1-flash-image',
-  1026: 'claude-opus-4-6',
-  1035: 'claude-sonnet-4-6',
-  1036: 'gemini-3.1-pro',
-  1037: 'gemini-3.1-pro',
-  1047: 'gemini-3-flash-preview',
-  1050: 'gemini-3.1-flash-lite',
-  1071: 'gemini-3.6-flash-high',
-  1072: 'gemini-3.6-flash-medium',
-  1073: 'gemini-3.6-flash-low',
-  1084: 'gemini-3-flash-preview',
-  1132: 'gemini-3.5-flash-high',
-  1133: 'gemini-3.5-flash-high',
-  1187: 'gemini-3.5-flash-extra-low',
-  1196: 'gemini-3.6-flash',
-  1266: 'gemini-3.6-flash',
-  1298: 'gemini-3.7-flash-high',
-  1299: 'gemini-3.7-flash-medium',
-  1300: 'gemini-3.7-flash-low',
-  1301: 'gemini-3.7-flash-tiered',
-  1318: 'gemini-3.8-flash-high',
-  1319: 'gemini-3.8-flash-medium',
-  1320: 'gemini-3.8-flash-low',
-  1322: 'gemini-3.8-flash-tiered',
-  1400: 'claude-opus-5-5-low',
-  1401: 'claude-opus-5-5-medium',
-  1402: 'claude-opus-5-5-high',
-  1403: 'claude-sonnet-5-5-low',
-  1404: 'claude-sonnet-5-5-medium',
-  1405: 'claude-sonnet-5-5-high',
-  1417: 'gemini-4-argon-high',
-  1418: 'gemini-4-argon-medium',
-  1419: 'gemini-4-argon-low',
-  1427: 'gemini-4-carbon-high',
-  1437: 'gemini-4-carbon-medium',
-  1438: 'gemini-4-carbon-low',
-  1525: 'gemini-4-hydrogen-high',
-  1526: 'gemini-4-hydrogen-medium',
-  1527: 'gemini-4-hydrogen-low',
-  1528: 'gemini-4-hydrogen-xhigh',
-  1667: 'gemini-pro-orchestrator',
-  1669: 'gemini-flash-worker-agy',
-  1681: 'gemini-pro-orchestrator-argon',
-};
-
-const modelDecoder = new TextDecoder('utf-8', { fatal: true });
-
-function decodeProtoFields(bytes) {
-  const result = new Map();
-  if (!(bytes instanceof Uint8Array) || bytes.length === 0) return result;
-  let offset = 0;
-
-  const readVarint = () => {
-    let value = 0n;
-    for (let shift = 0n; shift < 70n; shift += 7n) {
-      if (offset >= bytes.length) throw new Error('Truncated varint');
-      const byte = bytes[offset++];
-      value |= BigInt(byte & 127) << shift;
-      if (byte < 128) {
-        return value > BigInt(Number.MAX_SAFE_INTEGER) ? value : Number(value);
-      }
-    }
-    throw new Error('Malformed varint');
-  };
-
-  while (offset < bytes.length) {
-    const tag = readVarint();
-    if (typeof tag !== 'number') break;
-    const fieldNumber = Math.floor(tag / 8);
-    const wire = tag % 8;
-    if (fieldNumber === 0) break;
-
-    if (wire === 0) {
-      const v = readVarint();
-      let arr = result.get(fieldNumber);
-      if (!arr) {
-        arr = [];
-        result.set(fieldNumber, arr);
-      }
-      arr.push(v);
-    } else if (wire === 1 || wire === 5 || wire === 2) {
-      const length = wire === 2 ? readVarint() : wire === 1 ? 8 : 4;
-      if (typeof length !== 'number' || length < 0 || length > bytes.length - offset) break;
-      const slice = bytes.subarray(offset, offset + length);
-      offset += length;
-      if (wire === 2) {
-        let arr = result.get(fieldNumber);
-        if (!arr) {
-          arr = [];
-          result.set(fieldNumber, arr);
-        }
-        arr.push(slice);
-      }
-    } else {
-      break;
-    }
-  }
-  return result;
-}
-
-function protoNum(map, key) {
-  const v = map.get(key)?.[0];
-  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
-}
-
-function protoBytes(map, key) {
-  const v = map.get(key)?.[0];
-  return v instanceof Uint8Array ? v : undefined;
-}
-
-function protoNested(map, key) {
-  const b = protoBytes(map, key);
-  if (!b) return new Map();
-  try {
-    return decodeProtoFields(b);
-  } catch {
-    return new Map();
-  }
-}
-
-function protoText(map, key) {
-  const b = protoBytes(map, key);
-  if (!b) return '';
-  try {
-    return modelDecoder.decode(b).trim();
-  } catch {
-    return '';
-  }
-}
-
-function normalizeModelSlug(rawName) {
-  if (!rawName || typeof rawName !== 'string') return '';
-  let s = rawName
-    .trim()
-    .toLowerCase()
-    .replace(/\s*\(([^)]*)\)\s*$/, '-$1')
-    .replace(/\s+/g, '-');
-  if (s.startsWith('claude-')) {
-    s = s
-      .replace(/^claude-(\d+(?:\.\d+)?)-(sonnet|opus|haiku)/, 'claude-$2-$1')
-      .replaceAll('.', '-');
-  }
-  return s;
-}
-
-function isConcreteModelSlug(model) {
-  return (
-    (model === 'gemini-pro-orchestrator' ||
-      model === 'gemini-pro-orchestrator-argon' ||
-      model === 'gemini-flash-worker-agy' ||
-      /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model)) &&
-    !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model) &&
-    !/^gemini-4-argon-[bf]$/.test(model) &&
-    !/^gemini-3\.8-flash-n$/.test(model)
-  );
-}
 
 function extractEntryModelSlug(bytes, isStep) {
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) return '';
@@ -219,7 +58,8 @@ function extractEntryModelSlug(bytes, isStep) {
     if (concrete) return concrete;
 
     const modelId = protoNum(modelMsg, isStep ? 1 : 3) || primaryUsageId;
-    if (modelId > 0 && MODEL_IDS[modelId]) return MODEL_IDS[modelId];
+    const resolvedById = lookupModelSlugById(modelId);
+    if (resolvedById) return resolvedById;
 
     return candidates.find((n) => n && !/^model[_-]/.test(n)) || '';
   } catch {
@@ -230,6 +70,8 @@ function extractEntryModelSlug(bytes, isStep) {
 function formatModelLabel(slug) {
   const id = normalizeModelSlug(slug);
   if (!id) return 'Default model';
+  const officialName = lookupOfficialDisplayName(id);
+  if (officialName && officialName.includes('(')) return officialName;
   if (id === 'gemini-pro-orchestrator') return 'Orchestrator (Carbon)';
   if (id === 'gemini-pro-orchestrator-argon') return 'Orchestrator (Argon)';
   if (id === 'gemini-flash-worker-agy') return 'Gemini Flash Worker';
@@ -257,9 +99,10 @@ function formatModelLabel(slug) {
 
 export function resolveModelContextLimit(rawModel, agyMaxTokenLimit = 0) {
   const modelId = normalizeModelSlug(rawModel);
-  let modelMaxTokens = DEFAULT_CONTEXT_LIMIT;
+  const dynamicMax = lookupDynamicMaxTokens(modelId);
+  let modelMaxTokens = dynamicMax > 0 ? dynamicMax : DEFAULT_CONTEXT_LIMIT;
 
-  if (modelId) {
+  if (modelId && dynamicMax <= 0) {
     if (/^gpt-oss-120b/.test(modelId)) {
       modelMaxTokens = 131072;
     } else if (/^claude-(?:sonnet|opus|haiku)-4-5(?:$|-)/.test(modelId) || /^claude-(?:sonnet|opus)-4(?:$|-2)/.test(modelId)) {
@@ -291,19 +134,6 @@ export function resolveModelContextLimit(rawModel, agyMaxTokenLimit = 0) {
   };
 }
 
-function mapPlaceholderEnumToSlug(enumName) {
-  if (!enumName) return '';
-  if (enumName === 'MODEL_OPENAI_GPT_OSS_120B_MEDIUM') return 'gpt-oss-120b-medium';
-  if (enumName === 'MODEL_GOOGLE_GEMINI_2_5_FLASH') return 'gemini-2.5-flash';
-  if (enumName === 'MODEL_GOOGLE_GEMINI_2_5_PRO') return 'gemini-2.5-pro';
-  if (enumName === 'MODEL_CLAUDE_4_5_HAIKU') return 'claude-haiku-4-5';
-  const m = enumName.match(/^MODEL_PLACEHOLDER_M(\d+)$/);
-  if (m) {
-    return MODEL_IDS[1000 + Number(m[1])] || '';
-  }
-  return '';
-}
-
 const convModelCache = new Map(); // convId -> { fp, info }
 
 function detectConversationModel(appData, convId) {
@@ -313,7 +143,8 @@ function detectConversationModel(appData, convId) {
   const dbSt = statOf(dbPath);
   const walSt = statOf(walPath);
   const pbSt = statOf(pbtxtPath);
-  const fp = `${dbSt.mtime}:${dbSt.size}/${walSt.mtime}:${walSt.size}/${pbSt.mtime}:${pbSt.size}`;
+  const catVer = getOfficialCatalogState().version;
+  const fp = `${catVer}/${dbSt.mtime}:${dbSt.size}/${walSt.mtime}:${walSt.size}/${pbSt.mtime}:${pbSt.size}`;
 
   const hit = convModelCache.get(convId);
   if (hit && hit.fp === fp) return hit.info;
@@ -1059,20 +890,24 @@ function buildAllowedRoots(appData, workspaceUris, extraPaths = []) {
   for (const c of candidates) {
     if (!c) continue;
     const real = safeRealpath(c);
-    if (real) roots.add(real.endsWith(sep) ? real : real + sep);
+    if (real) roots.add(real);
   }
   return [...roots];
 }
 
 function canonicalAllowedFile(target, roots) {
   if (!target || typeof target !== 'string' || target.length > 4096 || !isAbsolute(target)) return null;
-  if (/[%\0\\]/.test(target)) return null;
-  if (target.split('/').some((seg) => seg === '.' || seg === '..')) return null;
+  if (/[\0%]/.test(target)) return null;
+  if (process.platform !== 'win32' && target.includes('\\')) return null;
+  if (target.split(/[/\\]+/).some((seg) => seg === '.' || seg === '..')) return null;
   const real = safeRealpath(target);
   if (!real) return null;
   const st = statOf(real);
   if (!st.isFile) return null;
-  const ok = roots.some((r) => real.startsWith(r) || real === r.slice(0, -1));
+  const ok = roots.some((rootDir) => {
+    const rel = relative(rootDir, real);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  });
   return ok ? pathToFileURL(real).href : null;
 }
 
@@ -1879,7 +1714,7 @@ export function extractColdHandoff(appData, convId) {
         const name = tc?.name || '';
         const args = tc?.args && typeof tc.args === 'object' ? tc.args : {};
         const p = unquote(args.Path || args.AbsolutePath || args.TargetFile || '');
-        if (!p || p.includes('/.gemini/antigravity/brain/')) continue;
+        if (!p || p.replaceAll('\\', '/').includes('/.gemini/antigravity/brain/')) continue;
         if (name === 'write_file' || name === 'edit_file') {
           modifiedSet.add(p);
         } else if (name === 'read_file' || name === 'view_file') {

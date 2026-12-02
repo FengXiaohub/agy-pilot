@@ -8,9 +8,27 @@
  */
 
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  BASE_MODEL_IDS,
+  EFFORT_RE,
+  VARIANT_RE,
+  applyOfficialModelCatalog as applySharedCatalog,
+  canonicalizeBaseSlug,
+  decodeProtoFields,
+  getOfficialCatalogState,
+  isConcreteModelSlug,
+  lookupModelSlugById,
+  normalizeModelSlug,
+  protoBytes,
+  protoNested,
+  protoNum,
+  protoText,
+  protoTimestampMs,
+} from './model_catalog.mjs';
 import { discoverLiveDaemons } from './quota_client.mjs';
 
 const HOUR_MS = 3600000;
@@ -23,68 +41,8 @@ const RATES_TTL_MS = 86400000;
 const RATES_RETRY_FLOOR_MS = 60000;
 const PROJECTS_TTL_MS = 30000;
 
-export const MODEL_IDS = {
-  246: 'gemini-2.5-pro',
-  312: 'gemini-2.5-flash',
-  313: 'gemini-2.5-flash-thinking',
-  329: 'gemini-2.5-flash-thinking',
-  330: 'gemini-2.5-flash-lite',
-  281: 'claude-sonnet-4',
-  282: 'claude-sonnet-4',
-  290: 'claude-opus-4',
-  291: 'claude-opus-4',
-  333: 'claude-sonnet-4-5',
-  334: 'claude-sonnet-4-5',
-  340: 'claude-haiku-4-5',
-  341: 'claude-haiku-4-5',
-  342: 'gpt-oss-120b-medium',
-  1016: 'gemini-3.1-pro',
-  1036: 'gemini-3.1-pro',
-  1037: 'gemini-3.1-pro',
-  1018: 'gemini-3-flash-preview',
-  1047: 'gemini-3-flash-preview',
-  1084: 'gemini-3-flash-preview',
-  1020: 'gemini-3.5-flash-medium',
-  1021: 'gemini-3.1-flash-image',
-  1026: 'claude-opus-4-6',
-  1035: 'claude-sonnet-4-6',
-  1050: 'gemini-3.1-flash-lite',
-  1071: 'gemini-3.6-flash-high',
-  1072: 'gemini-3.6-flash-medium',
-  1073: 'gemini-3.6-flash-low',
-  1132: 'gemini-3.5-flash-high',
-  1133: 'gemini-3.5-flash-high',
-  1187: 'gemini-3.5-flash-extra-low',
-  1196: 'gemini-3.6-flash',
-  1266: 'gemini-3.6-flash',
-  1298: 'gemini-3.7-flash-high',
-  1299: 'gemini-3.7-flash-medium',
-  1300: 'gemini-3.7-flash-low',
-  1301: 'gemini-3.7-flash-tiered',
-  1318: 'gemini-3.8-flash-high',
-  1319: 'gemini-3.8-flash-medium',
-  1320: 'gemini-3.8-flash-low',
-  1322: 'gemini-3.8-flash-tiered',
-  1400: 'claude-opus-5-5-low',
-  1401: 'claude-opus-5-5-medium',
-  1402: 'claude-opus-5-5-high',
-  1403: 'claude-sonnet-5-5-low',
-  1404: 'claude-sonnet-5-5-medium',
-  1405: 'claude-sonnet-5-5-high',
-  1417: 'gemini-4-argon-high',
-  1418: 'gemini-4-argon-medium',
-  1419: 'gemini-4-argon-low',
-  1427: 'gemini-4-carbon-high',
-  1437: 'gemini-4-carbon-medium',
-  1438: 'gemini-4-carbon-low',
-  1525: 'gemini-4-hydrogen-high',
-  1526: 'gemini-4-hydrogen-medium',
-  1527: 'gemini-4-hydrogen-low',
-  1528: 'gemini-4-hydrogen-xhigh',
-  1667: 'gemini-pro-orchestrator',
-  1669: 'gemini-flash-worker-agy',
-  1681: 'gemini-pro-orchestrator-argon',
-};
+export const MODEL_IDS = BASE_MODEL_IDS;
+export { normalizeModelSlug };
 
 export const FAMILIES = [
   { id: 'neon', label: 'Gemini 4 Neon', colorVar: '--f-neon', tier: 1 },
@@ -132,77 +90,19 @@ export const RATE_TABLE = {
   'gpt-oss-120b': { inPerM: 0.15, outPerM: 0.6, crPerM: 0.15, cwPerM: 0.15 },
 };
 
-const EFFORT_RE = /-(?:extra-low|low|medium|high|xhigh|tiered|thinking|trial|preview|control|agent|safety-le|customtools)$/;
-const VARIANT_RE = /-(?:agent(?:-[ab])?|[abfn])$/;
-
-// Dynamic official model catalog synced at runtime from Antigravity's
-// GetCascadeModelConfigData (exact dialog Model selector order & display names).
-let officialCatalogState = {
-  sig: '',
-  orderByKey: new Map(), // canonicalBaseKey -> { order, displayName, isOrchestrator }
-  groupedBySlug: new Map(), // slug -> displayName
-};
-
-function canonicalizeBaseSlug(rawSlug) {
-  let s = String(rawSlug || '').trim().toLowerCase();
-  if (!s) return 'unknown';
-  if (s === 'gemini-pro-orchestrator' || s === 'orchestrator-carbon') return 'orchestrator-carbon';
-  if (s === 'gemini-pro-orchestrator-argon' || s === 'orchestrator-argon') return 'orchestrator-argon';
-  if (s.includes('orchestrator-neon')) return 'orchestrator-neon';
-  if (s === 'gemini-flash-worker-agy') return 'gemini-flash-worker';
-
-  for (let i = 0; i < 4; i++) {
-    const next = s.replace(EFFORT_RE, '').replace(VARIANT_RE, '');
-    if (next === s) break;
-    s = next;
-  }
-  return s || 'unknown';
-}
-
 export function applyOfficialModelCatalog(catalog) {
-  if (!catalog || !catalog.available) return false;
-  let modelIdsChanged = false;
-  for (const [idStr, slug] of Object.entries(catalog.idToSlug || {})) {
-    const idNum = Number(idStr);
-    if (Number.isInteger(idNum) && idNum > 0 && slug && MODEL_IDS[idNum] !== slug) {
-      MODEL_IDS[idNum] = slug;
-      modelIdsChanged = true;
-    }
-  }
-
-  const orderByKey = new Map();
-  const groupedBySlug = new Map();
-  const sigParts = [];
-
-  for (const [slug, name] of Object.entries(catalog.groupedBySlug || {})) {
-    const k = canonicalizeBaseSlug(slug);
-    groupedBySlug.set(k, name);
-    groupedBySlug.set(slug.toLowerCase(), name);
-  }
-
-  for (const grp of catalog.orderedGroups || []) {
-    const k = canonicalizeBaseSlug(grp.key);
-    const entry = {
-      order: grp.order,
-      displayName: grp.displayName,
-      isOrchestrator: Boolean(grp.isOrchestrator),
-    };
-    if (!orderByKey.has(k)) orderByKey.set(k, entry);
-    if (!orderByKey.has(grp.key)) orderByKey.set(grp.key, entry);
-    // Also map claude dot-vs-dash form (e.g. claude-opus-5.5 <-> claude-opus-5-5)
-    const dashed = k.replace(/^claude-([a-z]+)-(\d+)\.(\d+)/, 'claude-$1-$2-$3');
-    if (dashed !== k && !orderByKey.has(dashed)) orderByKey.set(dashed, entry);
-    sigParts.push(`${grp.order}:${k}:${grp.displayName}`);
-  }
-
-  const sig = sigParts.join('|');
-  const changed = modelIdsChanged || sig !== officialCatalogState.sig;
-  officialCatalogState = { sig, orderByKey, groupedBySlug };
+  const changed = applySharedCatalog(catalog);
   if (changed) {
     cachedIndex.signature = '';
     cachedIndex.atMs = 0;
   }
   return changed;
+}
+
+function isSameOrSubPath(childPath, parentPath) {
+  if (!childPath || !parentPath) return false;
+  const rel = relative(parentPath, childPath);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
 export function findProjectScopeForWorkspaces(workspaceUris) {
@@ -213,7 +113,7 @@ export function findProjectScopeForWorkspaces(workspaceUris) {
     const exact = projectsCache.byPath.get(fp);
     if (exact) return `project:${exact.id}`;
     for (const [knownPath, entry] of projectsCache.byPath.entries()) {
-      if (fp === knownPath || fp.startsWith(`${knownPath}/`) || knownPath.startsWith(`${fp}/`)) {
+      if (isSameOrSubPath(fp, knownPath) || isSameOrSubPath(knownPath, fp)) {
         return `project:${entry.id}`;
       }
     }
@@ -221,101 +121,12 @@ export function findProjectScopeForWorkspaces(workspaceUris) {
   return '';
 }
 
-// ---------------------------------------------------------------------------
-// Protobuf Wire Decoder
-// ---------------------------------------------------------------------------
-
-function decodeFields(bytes) {
-  const result = new Map();
-  if (!(bytes instanceof Uint8Array) || bytes.length === 0) return result;
-  let offset = 0;
-
-  const readVarint = () => {
-    let value = 0n;
-    for (let shift = 0n; shift < 70n; shift += 7n) {
-      if (offset >= bytes.length) throw new Error('Truncated protobuf varint');
-      const byte = bytes[offset++];
-      value |= BigInt(byte & 127) << shift;
-      if (byte < 128) {
-        return value > BigInt(Number.MAX_SAFE_INTEGER) ? value : Number(value);
-      }
-    }
-    throw new Error('Malformed protobuf varint');
-  };
-
-  while (offset < bytes.length) {
-    const tag = readVarint();
-    if (typeof tag !== 'number') break;
-    const fieldNumber = Math.floor(tag / 8);
-    const wire = tag % 8;
-    if (fieldNumber === 0) break;
-
-    if (wire === 0) {
-      const v = readVarint();
-      let arr = result.get(fieldNumber);
-      if (!arr) {
-        arr = [];
-        result.set(fieldNumber, arr);
-      }
-      arr.push(v);
-    } else if (wire === 1 || wire === 5 || wire === 2) {
-      const length = wire === 2 ? readVarint() : wire === 1 ? 8 : 4;
-      if (typeof length !== 'number' || length < 0 || length > bytes.length - offset) break;
-      const slice = bytes.subarray(offset, offset + length);
-      offset += length;
-      if (wire === 2) {
-        let arr = result.get(fieldNumber);
-        if (!arr) {
-          arr = [];
-          result.set(fieldNumber, arr);
-        }
-        arr.push(slice);
-      }
-    } else {
-      break;
-    }
-  }
-  return result;
-}
-
-const textDecoder = new TextDecoder('utf-8', { fatal: true });
-
-function numAt(map, key) {
-  const v = map.get(key)?.[0];
-  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
-}
-
-function bytesAt(map, key) {
-  const v = map.get(key)?.[0];
-  return v instanceof Uint8Array ? v : undefined;
-}
-
-function nested(map, key) {
-  const b = bytesAt(map, key);
-  if (!b) return new Map();
-  try {
-    return decodeFields(b);
-  } catch {
-    return new Map();
-  }
-}
-
-function textAt(map, key) {
-  const b = bytesAt(map, key);
-  if (!b) return '';
-  try {
-    return textDecoder.decode(b).trim();
-  } catch {
-    return '';
-  }
-}
-
-function timestampMsAt(map) {
-  const seconds = numAt(map, 1);
-  if (seconds <= 0) return null;
-  const nanos = numAt(map, 2);
-  return seconds * 1000 + Math.floor(nanos / 1e6);
-}
+const decodeFields = decodeProtoFields;
+const numAt = protoNum;
+const bytesAt = protoBytes;
+const nested = protoNested;
+const textAt = protoText;
+const timestampMsAt = protoTimestampMs;
 
 function toBytes(raw) {
   if (!raw) return null;
@@ -323,36 +134,7 @@ function toBytes(raw) {
   return null;
 }
 
-// ---------------------------------------------------------------------------
-// Model Normalization, Classification & Rate Resolution
-// ---------------------------------------------------------------------------
-
-export function normalizeModelSlug(rawName) {
-  if (!rawName || typeof rawName !== 'string') return '';
-  let s = rawName
-    .trim()
-    .toLowerCase()
-    .replace(/\s*\(([^)]*)\)\s*$/, '-$1')
-    .replace(/\s+/g, '-');
-  if (s.startsWith('claude-')) {
-    s = s
-      .replace(/^claude-(\d+(?:\.\d+)?)-(sonnet|opus|haiku)/, 'claude-$2-$1')
-      .replaceAll('.', '-');
-  }
-  return s;
-}
-
-function isConcreteModel(model) {
-  return (
-    (model === 'gemini-pro-orchestrator' ||
-      model === 'gemini-pro-orchestrator-argon' ||
-      model === 'gemini-flash-worker-agy' ||
-      /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model)) &&
-    !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model) &&
-    !/^gemini-4-argon-[bf]$/.test(model) &&
-    !/^gemini-3\.8-flash-n$/.test(model)
-  );
-}
+const isConcreteModel = isConcreteModelSlug;
 
 function pickBestModelName(rawNames) {
   const normalized = rawNames.map(normalizeModelSlug).filter(Boolean);
@@ -364,6 +146,7 @@ function pickBestModelName(rawNames) {
 }
 
 export function classifyFamily(model) {
+  const officialCatalogState = getOfficialCatalogState();
   const base = canonicalizeBaseSlug(model);
   if (!base || base === 'unknown') return 'unknown';
   if (officialCatalogState.orderByKey.has(base)) return base;
@@ -387,6 +170,7 @@ function resolveColorVarForKey(key) {
 }
 
 function resolveDynamicFamilyMeta(familyId, rawModel) {
+  const officialCatalogState = getOfficialCatalogState();
   const official = officialCatalogState.orderByKey.get(familyId);
   if (official) {
     return {
@@ -539,12 +323,17 @@ function initLiveRatesSync(geminiDir = join(homedir(), '.gemini')) {
 
 initLiveRatesSync();
 
-export function refreshLiveRatesIfNeeded(geminiDir = join(homedir(), '.gemini')) {
+export function refreshLiveRatesIfNeeded(options = {}) {
+  const force = typeof options === 'object' ? Boolean(options?.force) : false;
+  const geminiDir =
+    typeof options === 'string'
+      ? options
+      : options?.geminiDir || join(homedir(), '.gemini');
   const now = Date.now();
-  if (liveRatesMeta.fetchedAtMs > 0 && now - liveRatesMeta.fetchedAtMs < RATES_TTL_MS) {
+  if (!force && liveRatesMeta.fetchedAtMs > 0 && now - liveRatesMeta.fetchedAtMs < RATES_TTL_MS) {
     return ratesInFlight || Promise.resolve(false);
   }
-  if (now - liveRatesMeta.lastAttemptMs < RATES_RETRY_FLOOR_MS) {
+  if (!force && now - liveRatesMeta.lastAttemptMs < RATES_RETRY_FLOOR_MS) {
     return ratesInFlight || Promise.resolve(false);
   }
   if (ratesInFlight) return ratesInFlight;
@@ -869,6 +658,74 @@ const realpathCache = new Map(); // fullPath -> canonicalPath
 let projectsCache = { loadedAtMs: 0, sig: '', byId: new Map(), byPath: new Map() };
 let projectsInFlight = null;
 let cachedIndex = { signature: '', geminiDir: '', atMs: 0, records: [], sessionsMeta: new Map(), errorCount: 0 };
+let dbDiskCacheLoaded = false;
+let dbDiskFlushTimer = null;
+
+function getDbIndexCachePath(geminiDir = join(homedir(), '.gemini')) {
+  return join(geminiDir, 'antigravity', 'plugin_data', 'agy-pilot', 'usage-db-cache-v1.json');
+}
+
+function initDbDiskCache(geminiDir = join(homedir(), '.gemini')) {
+  if (dbDiskCacheLoaded) return;
+  dbDiskCacheLoaded = true;
+  const cachePath = getDbIndexCachePath(geminiDir);
+  try {
+    if (!existsSync(cachePath)) return;
+    const raw = JSON.parse(readFileSync(cachePath, 'utf8'));
+    if (raw?.version !== 1 || !raw.entries || typeof raw.entries !== 'object') return;
+    for (const [canonical, entry] of Object.entries(raw.entries)) {
+      if (!entry || typeof entry.fingerprint !== 'string' || !Array.isArray(entry.candidates)) continue;
+      const models = new Map();
+      if (Array.isArray(entry.models)) {
+        for (const pair of entry.models) {
+          if (Array.isArray(pair) && pair.length >= 2) {
+            models.set(Number(pair[0]), pair[1]);
+          }
+        }
+      }
+      dbCache.set(canonical, {
+        fingerprint: entry.fingerprint,
+        data: { candidates: entry.candidates, models },
+      });
+    }
+  } catch {
+    // ignore corrupt disk cache on boot
+  }
+}
+
+function flushDbDiskCacheNow(geminiDir = join(homedir(), '.gemini')) {
+  try {
+    const cachePath = getDbIndexCachePath(geminiDir);
+    mkdirSync(dirname(cachePath), { recursive: true });
+    const entries = {};
+    let count = 0;
+    for (const [canonical, cached] of dbCache.entries()) {
+      if (count >= 5000) break;
+      entries[canonical] = {
+        fingerprint: cached.fingerprint,
+        candidates: cached.data.candidates,
+        models: [...cached.data.models.entries()],
+      };
+      count += 1;
+    }
+    const tmpPath = `${cachePath}.tmp-${process.pid}`;
+    writeFileSync(tmpPath, JSON.stringify({ version: 1, updatedAtMs: Date.now(), entries }));
+    renameSync(tmpPath, cachePath);
+  } catch {
+    // non-fatal if plugin_data is read-only
+  }
+}
+
+function scheduleFlushDbDiskCache(geminiDir = join(homedir(), '.gemini')) {
+  if (dbDiskFlushTimer) clearTimeout(dbDiskFlushTimer);
+  dbDiskFlushTimer = setTimeout(() => {
+    dbDiskFlushTimer = null;
+    flushDbDiskCacheNow(geminiDir);
+  }, 1500);
+  dbDiskFlushTimer.unref?.();
+}
+
+initDbDiskCache();
 
 function fileFingerprint(filePath) {
   try {
@@ -902,9 +759,13 @@ function fileUriToResolvedPath(uri) {
   if (!fsPath) return '';
   if (fsPath.startsWith('file://')) {
     try {
-      fsPath = decodeURIComponent(new URL(fsPath).pathname);
+      fsPath = fileURLToPath(fsPath);
     } catch {
-      fsPath = fsPath.slice(7);
+      try {
+        fsPath = decodeURIComponent(new URL(fsPath).pathname);
+      } catch {
+        fsPath = fsPath.slice(7);
+      }
     }
   }
   return resolve(fsPath);
@@ -1076,9 +937,9 @@ export async function refreshAntigravityProjects(geminiDir = join(homedir(), '.g
           const folderPaths = extractProjectFolderPaths(proj);
           const name = String(proj.name || basename(folderPaths[0] || '') || proj.id).trim();
           const sidecarId = String(proj.sidecar?.sidecarId || '').trim();
-          // Only skip internal UI/plugin sidecar containers without workspace folders.
-          // Keep user projects that have an attached automation/sidecar (e.g. scheduled tasks).
-          if (sidecarId && folderPaths.length === 0) continue;
+          // Only skip internal UI/plugin sidecar containers (e.g. `agy-pilot/pilot`) without workspace folders.
+          // Keep user projects and standalone automation projects that hold real LLM conversations.
+          if (sidecarId && sidecarId.includes('/') && folderPaths.length === 0) continue;
           if (folderPaths.length === 0 && /^[a-z0-9_-]+\/[a-z0-9_-]+$/i.test(name)) continue;
           const isAutomationSidecar = Boolean(sidecarId && sidecarId === name);
           items.push({ id: proj.id, name, folderPaths, isAutomationSidecar });
@@ -1162,7 +1023,7 @@ function resolveSessionProject(meta, projects) {
     const exact = projects.byPath.get(wsPath);
     if (exact) return { projectKey: exact.id, projectLabel: exact.name };
     for (const [projPath, entry] of projects.byPath) {
-      if (wsPath.startsWith(`${projPath}/`)) {
+      if (isSameOrSubPath(wsPath, projPath)) {
         return { projectKey: entry.id, projectLabel: entry.name };
       }
     }
@@ -1238,6 +1099,7 @@ function loadUsageIndex(geminiDir = join(homedir(), '.gemini')) {
   const learnedModels = new Map();
   let signatureParts = [];
   let errorCount = 0;
+  let dbCacheMutated = false;
 
   for (const { dir, surface } of roots) {
     if (!existsSync(dir)) continue;
@@ -1285,6 +1147,7 @@ function loadUsageIndex(geminiDir = join(homedir(), '.gemini')) {
           const data = readConversationDb(canonical, sessionId, surface, fp.stat.mtimeMs);
           cached = { fingerprint: fp.fingerprint, data };
           dbCache.set(canonical, cached);
+          dbCacheMutated = true;
         } catch {
           errorCount += 1;
           continue;
@@ -1307,7 +1170,13 @@ function loadUsageIndex(geminiDir = join(homedir(), '.gemini')) {
   }
 
   for (const key of dbCache.keys()) {
-    if (!visitedDbPaths.has(key)) dbCache.delete(key);
+    if (!visitedDbPaths.has(key)) {
+      dbCache.delete(key);
+      dbCacheMutated = true;
+    }
+  }
+  if (dbCacheMutated) {
+    scheduleFlushDbDiskCache(geminiDir);
   }
 
   // Inherit projectId, workspaceKeys & rootSessionId along parent chains
@@ -1347,6 +1216,7 @@ function loadUsageIndex(geminiDir = join(homedir(), '.gemini')) {
   }
   signatureParts.push(`proj=${projectsCache.sig}`);
   signatureParts.push(`rates=${liveRatesMeta.version}`);
+  signatureParts.push(`cat=${getOfficialCatalogState().version}`);
   const signature = signatureParts.join('|');
 
   if (cachedIndex.signature === signature && cachedIndex.records.length > 0) {
@@ -1414,7 +1284,7 @@ function loadUsageIndex(geminiDir = join(homedir(), '.gemini')) {
   for (const list of pending) {
     for (const c of list) {
       const learned = learnedModels.get(c.modelId);
-      const fallback = MODEL_IDS[c.modelId];
+      const fallback = lookupModelSlugById(c.modelId);
       const model =
         (c.modelQuality === 4 ? c.model : '') ||
         (learned || undefined) ||
@@ -1641,6 +1511,8 @@ export function queryUsage(options = {}) {
       : '';
   const currentConversationId =
     typeof options.currentConversationId === 'string' ? options.currentConversationId.trim() : '';
+  const currentProjectScope =
+    typeof options.currentProjectScope === 'string' ? options.currentProjectScope.trim() : '';
 
   const index = loadUsageIndex(options.geminiDir);
   const dayFmt = makeDayFormatter(options.timeZone);
@@ -1737,13 +1609,31 @@ export function queryUsage(options = {}) {
     }
   }
 
-  // 2. Discover available scopes within the period
+  // 2. Discover available scopes within the period + 90-day activity index
+  const since90dMs = nowMs - 90 * DAY_MS;
+  const project90dTokens = new Map();
+  let noProject90dTokens = 0;
+  for (const rec of index.records) {
+    if (rec.timestampMs < since90dMs) continue;
+    if (rec.projectKey && rec.projectKey !== 'none') {
+      project90dTokens.set(rec.projectKey, (project90dTokens.get(rec.projectKey) || 0) + rec.processedTokens);
+    } else {
+      noProject90dTokens += rec.processedTokens;
+    }
+  }
+
   const projectCounts = new Map();
   for (const proj of projectsCache.byId.values()) {
+    const scopeId = `project:${proj.id}`;
+    const tokens90d = project90dTokens.get(proj.id) || 0;
+    const isActiveOrSelected =
+      scopeId === scope || (scopeId === currentProjectScope && !proj.isAutomationSidecar);
+    if (tokens90d <= 0 && !isActiveOrSelected) continue;
     projectCounts.set(proj.id, {
-      id: `project:${proj.id}`,
+      id: scopeId,
       label: proj.name,
       tokens: 0,
+      tokens90d,
     });
   }
   const surfaceCounts = new Map();
@@ -1759,6 +1649,7 @@ export function queryUsage(options = {}) {
         id: `project:${rec.projectKey}`,
         label: rec.projectLabel || rec.projectKey,
         tokens: 0,
+        tokens90d: project90dTokens.get(rec.projectKey) || 0,
       };
       prev.tokens += rec.processedTokens;
       projectCounts.set(rec.projectKey, prev);
@@ -1778,13 +1669,13 @@ export function queryUsage(options = {}) {
     scopes.push({ id: 'current', label: 'This conversation', tokens: currentConvTokens });
   }
   const sortedProjects = [...projectCounts.values()].sort(
-    (a, b) => b.tokens - a.tokens || a.label.localeCompare(b.label)
+    (a, b) => b.tokens - a.tokens || b.tokens90d - a.tokens90d || a.label.localeCompare(b.label)
   );
   for (const proj of sortedProjects) {
     scopes.push(proj);
   }
-  if (noProjectTokens > 0 || scope === 'project:none') {
-    scopes.push({ id: 'project:none', label: 'No project', tokens: noProjectTokens });
+  if (noProjectTokens > 0 || noProject90dTokens > 0 || scope === 'project:none') {
+    scopes.push({ id: 'project:none', label: 'No project', tokens: noProjectTokens, tokens90d: noProject90dTokens });
   }
   const surfaceLabels = { app: 'Desktop app', cli: 'CLI', ide: 'IDE' };
   for (const sKey of ['app', 'cli', 'ide']) {
@@ -1818,6 +1709,35 @@ export function queryUsage(options = {}) {
   };
 
   const scopedRecords = windowRecords.filter(({ rec }) => matchesScope(rec));
+
+  // If the selected scope has 0 records in the current narrow period, find the
+  // nearest wider period (`7d` -> `30d` -> `90d`) that actually contains usage.
+  let suggestedPeriod = null;
+  if (scopedRecords.length === 0 && scope !== 'all' && scope !== 'current') {
+    const orderedPeriods = ['24h', '7d', '30d', '90d'];
+    const curIdx = orderedPeriods.indexOf(period);
+    for (let i = curIdx + 1; i < orderedPeriods.length; i++) {
+      const pKey = orderedPeriods[i];
+      const daysCount = pKey === '90d' ? 90 : pKey === '30d' ? 30 : 7;
+      const pDays = buildDayWindow(daysCount, nowMs, dayFmt);
+      const pSince = pDays[0];
+      const pUntil = pDays[pDays.length - 1];
+      let tokSum = 0;
+      let recCount = 0;
+      for (const rec of index.records) {
+        if (!matchesScope(rec)) continue;
+        const dKey = dayFmt.formatDay(rec.timestampMs);
+        if (dKey >= pSince && dKey <= pUntil) {
+          tokSum += rec.processedTokens;
+          recCount += 1;
+        }
+      }
+      if (recCount > 0) {
+        suggestedPeriod = { period: pKey, tokens: tokSum, records: recCount };
+        break;
+      }
+    }
+  }
 
   // 4. Compute all-family summary ordered dynamically by Antigravity's official Model selector
   const familyTotalsMap = new Map();
@@ -2090,7 +2010,7 @@ export function queryUsage(options = {}) {
     totalAgg.sessions.size,
     roundUsd(totalAgg.costUsd),
     liveRatesMeta.version,
-    officialCatalogState.sig,
+    getOfficialCatalogState().sig,
     scopes.map((s) => `${s.id}:${s.label}`).join(','),
   ].join('|');
 
@@ -2110,6 +2030,7 @@ export function queryUsage(options = {}) {
       updatedAt: liveRatesMeta.updatedAt,
     },
     scopes,
+    suggestedPeriod,
     families,
     series: seriesMeta,
     totals: {

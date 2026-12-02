@@ -255,22 +255,40 @@ function parseModelCatalog(payload) {
     });
   }
 
-  // Map MODEL_PLACEHOLDER_M<num> (numeric id = 1000 + <num>) and groupedModels slugs -> official displayName
+  // Map MODEL_PLACEHOLDER_M<num> (numeric id = 1000 + <num>), placeholder enums,
+  // explicit modelIds, optional context limits, and groupedModels slugs -> official displayName
   const idToLabel = {};
   const idToSlug = {};
+  const enumToSlug = {};
+  const slugToMaxTokens = {};
   for (const c of configs) {
     const label = typeof c?.label === 'string' ? c.label.trim() : '';
-    const rawModel = String(c?.modelOrAlias?.model || '');
+    const rawModel = String(c?.modelOrAlias?.model || '').trim();
+    const explicitSlug =
+      typeof c?.modelId === 'string' && c.modelId.trim()
+        ? c.modelId.trim().toLowerCase()
+        : '';
+    const derivedSlug = label
+      ? label
+          .toLowerCase()
+          .replace(/\s*\(([^)]*)\)\s*$/, '-$1')
+          .replace(/[^a-z0-9.-]+/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-+|-+$/g, '')
+      : '';
+    const slug = explicitSlug || derivedSlug;
+    if (rawModel && slug) {
+      enumToSlug[rawModel] = slug;
+    }
+    const maxTok = Number(c?.maxTokens || c?.contextWindow || c?.maxInputTokens || 0);
+    if (slug && Number.isFinite(maxTok) && maxTok > 0) {
+      slugToMaxTokens[slug] = maxTok;
+    }
     const m = rawModel.match(/^MODEL_PLACEHOLDER_M(\d+)$/i);
-    if (m && label) {
+    if (m && (label || slug)) {
       const numericId = 1000 + Number(m[1]);
-      idToLabel[numericId] = label;
-      idToSlug[numericId] = label
-        .toLowerCase()
-        .replace(/\s*\(([^)]*)\)\s*$/, '-$1')
-        .replace(/[^a-z0-9.-]+/g, '-')
-        .replace(/-+/g, '-')
-        .replace(/^-+|-+$/g, '');
+      if (label) idToLabel[numericId] = label;
+      if (slug) idToSlug[numericId] = slug;
     }
   }
 
@@ -284,11 +302,13 @@ function parseModelCatalog(payload) {
   }
 
   return {
-    available: orderedGroups.length > 0,
+    available: orderedGroups.length > 0 || Object.keys(idToSlug).length > 0,
     fetchedAtMs: Date.now(),
     orderedGroups,
     idToLabel,
     idToSlug,
+    enumToSlug,
+    slugToMaxTokens,
     groupedBySlug,
   };
 }
@@ -336,6 +356,8 @@ export async function getOfficialModelCatalog({ force = false } = {}) {
       orderedGroups: [],
       idToLabel: {},
       idToSlug: {},
+      enumToSlug: {},
+      slugToMaxTokens: {},
       groupedBySlug: {},
     };
   })().finally(() => {

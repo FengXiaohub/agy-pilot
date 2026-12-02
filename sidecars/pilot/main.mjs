@@ -70,8 +70,9 @@ async function execAgentApiAsync(args, { projectId } = {}) {
   if (projectId) env.ANTIGRAVITY_PROJECT_ID = projectId;
 
   const exe = process.env.ANTIGRAVITY_AGENTAPI_EXE;
-  const fallbackBin = join(homedir(), '.gemini', 'antigravity', 'bin', 'agentapi');
-  const file = exe || (existsSync(fallbackBin) ? fallbackBin : 'agentapi');
+  const binName = process.platform === 'win32' ? 'agentapi.exe' : 'agentapi';
+  const fallbackBin = join(homedir(), '.gemini', 'antigravity', 'bin', binName);
+  const file = exe || (existsSync(fallbackBin) ? fallbackBin : binName);
   const execArgs = exe ? ['agentapi', ...args] : args;
 
   const { stdout } = await execFileAsync(file, execArgs, {
@@ -225,7 +226,6 @@ function buildHandoffOpenerPrompt(handoffPath, origTitle, lang) {
 // ---------------------------------------------------------------------------
 
 const app = new SidecarApp();
-refreshLiveRatesIfNeeded();
 
 app.page('/', () => new Response(readFileSync(join(__dirname, 'index.html'), 'utf-8'), {
   contentType: 'text/html; charset=utf-8',
@@ -277,9 +277,10 @@ app.api(
     const hostConv = app.config.conversationId || '';
     const conv = requestedConv || hostConv || listRecentConversations(1)[0]?.id || '';
     const workspaceUris = parseWorkspaceUris(data.workspaces);
-    const usagePeriod = ['24h', '7d', '30d', '90d'].includes(data.usagePeriod)
+    let usagePeriod = ['24h', '7d', '30d', '90d'].includes(data.usagePeriod)
       ? data.usagePeriod
       : '24h';
+    const autoPeriod = data.autoPeriod === '1';
     const rawScope = typeof data.usageScope === 'string' ? data.usageScope.trim() : '';
     const usageFamily = typeof data.usageFamily === 'string' ? data.usageFamily.trim() : '';
     const parsedFx = Number(data.cnyPerUsd);
@@ -290,7 +291,6 @@ app.api(
     const timeZone = typeof data.tz === 'string' ? data.tz : undefined;
     const forceQuota = data.forceQuota === '1';
 
-    refreshLiveRatesIfNeeded();
     const [contextSnap, quotas, modelCatalog] = await Promise.all([
       getContextSnapshotCached(conv, workspaceUris),
       getQuotas({ force: forceQuota }),
@@ -308,13 +308,29 @@ app.api(
     const defaultScope = currentProjectScope || 'all';
     const usageScope = !rawScope || rawScope === 'auto' ? defaultScope : rawScope;
 
-    const scopedUsage = queryUsage({
+    let scopedUsage = queryUsage({
       period: usagePeriod,
       scope: usageScope,
       family: usageFamily,
       currentConversationId: conv,
+      currentProjectScope,
       timeZone,
     });
+    if (
+      autoPeriod &&
+      scopedUsage.totals.records === 0 &&
+      scopedUsage.suggestedPeriod?.period
+    ) {
+      usagePeriod = scopedUsage.suggestedPeriod.period;
+      scopedUsage = queryUsage({
+        period: usagePeriod,
+        scope: usageScope,
+        family: usageFamily,
+        currentConversationId: conv,
+        currentProjectScope,
+        timeZone,
+      });
+    }
 
     const advisor = buildAdvisor({ contextSnap, cnyPerUsd });
 
@@ -365,23 +381,12 @@ app.api(
   'GET'
 );
 
-// 1-Click Action: Enable Subagent Context-Saver Mode in active chat
+// Optional manual action: Sync latest API reference rates from LiteLLM (opt-in only)
 app.api(
-  '/api/action/send-guard',
-  async (data) => {
-    const convId = String(data.conversationId || app.config.conversationId || '').trim();
-    if (!convId || !ID_RE.test(convId)) {
-      return { ok: false, error: 'Missing or invalid conversationId' };
-    }
-    const lang = data.lang === 'en' ? 'en' : 'zh';
-    const { projectId } = resolveConvMeta(convId);
-    const msg =
-      lang === 'en'
-        ? '[AGY Pilot Context Guard] For the rest of this conversation, please delegate multi-file codebase reads, large log scans, or broad searches to the `research` subagent and return only concise summaries to keep the main context window lean.'
-        : '[AGY Pilot 省流守护] 在本会话接下来的执行中，如需批量翻阅源码、长日志或做大范围检索，请优先派 `research` 子智能体在独立上下文中查阅，主对话仅保留精简结论，避免撑爆当前窗口。';
-
-    await execAgentApiAsync(['send-message', convId, msg], { projectId });
-    return { ok: true };
+  '/api/action/sync-rates',
+  async () => {
+    const updated = await refreshLiveRatesIfNeeded({ force: true });
+    return { ok: true, updated: Boolean(updated) };
   },
   'POST'
 );
@@ -401,45 +406,40 @@ app.api(
   'POST'
 );
 
-// 1-Click Action: Start Model-Right-Sized New Chat in same project
-app.api(
-  '/api/action/new-chat',
-  async (data) => {
-    const convId = String(data.conversationId || app.config.conversationId || '').trim();
-    const modelTier = ['flash', 'pro', 'flash_lite'].includes(data.modelTier)
-      ? data.modelTier
-      : 'flash';
-    const lang = data.lang === 'en' ? 'en' : 'zh';
-    const { projectId } = resolveConvMeta(convId);
-    const title =
-      typeof data.title === 'string' && data.title.trim()
-        ? data.title.trim()
-        : undefined;
-    const defaultPrompt =
-      lang === 'en'
-        ? modelTier === 'pro'
-          ? 'Ready for a deep-focus task. Wait for my next instruction or ask what we are building.'
-          : 'Ready for a fast, lightweight task. Wait for my first question.'
-        : modelTier === 'pro'
-          ? '已开启深度攻坚窗口（主力档位），请简短响应并等待我的具体任务指令。'
-          : '已开启日常省流窗口（Flash 档位），请简短响应并等待我的问题。';
-    const promptText =
-      typeof data.prompt === 'string' && data.prompt.trim()
-        ? data.prompt.trim()
-        : defaultPrompt;
+async function executeFastColdHandoff({ appData, convId, projectId, lang, fallback = null }) {
+  const brainConvDir = join(appData, 'brain', convId);
+  mkdirSync(brainConvDir, { recursive: true });
+  const info = extractColdHandoff(appData, convId);
+  const handoffPath = join(brainConvDir, 'handoff-fast.md');
+  writeFileSync(handoffPath, buildColdHandoffMarkdown(info, lang), 'utf-8');
+  const newTitle = lang === 'en' ? `Resume: ${info.title}` : `接续：${info.title}`;
+  const newConversationId = await createConversationViaService({
+    projectId: projectId || info.projectId,
+    modelTier: 'pro',
+    title: newTitle,
+    promptText: buildHandoffOpenerPrompt(handoffPath, info.title, lang),
+  });
+  return {
+    ok: true,
+    status: 'done',
+    mode: 'fast',
+    ...(fallback ? { fallback } : {}),
+    newConversationId,
+    handoffPath,
+  };
+}
 
-    const newConversationId = await createConversationViaService({
-      projectId,
-      modelTier,
-      title,
-      promptText,
-    });
-    return { ok: true, newConversationId };
-  },
-  'POST'
-);
+function isQuotaLockedForModel(quotas, modelId) {
+  if (!quotas || !quotas.available) return false;
+  const isThirdParty = /claude|gpt/i.test(String(modelId || ''));
+  const pool = isThirdParty ? quotas.claudeGpt : quotas.gemini;
+  if (!pool) return false;
+  const locked5h = Boolean(pool.fiveHour?.disabled && (pool.fiveHour?.remainingPercent ?? 0) <= 0);
+  const locked7d = Boolean(pool.weekly?.disabled && (pool.weekly?.remainingPercent ?? 0) <= 0);
+  return locked5h || locked7d;
+}
 
-// 1-Click Action: Session Handoff (AI summary or 0-Token Fast Cold Handoff) + New Chat
+// 1-Click Action: Session Handoff (AI summary with automatic 0-Token Cold Handoff fallback)
 app.api(
   '/api/action/handoff',
   async (data) => {
@@ -458,17 +458,26 @@ app.api(
     mkdirSync(brainConvDir, { recursive: true });
 
     if (mode === 'fast') {
-      const info = extractColdHandoff(appData, convId);
-      const handoffPath = join(brainConvDir, 'handoff-fast.md');
-      writeFileSync(handoffPath, buildColdHandoffMarkdown(info, lang), 'utf-8');
-      const newTitle = lang === 'en' ? `Resume: ${info.title}` : `接续：${info.title}`;
-      const newConversationId = await createConversationViaService({
-        projectId: projectId || info.projectId,
-        modelTier: 'pro',
-        title: newTitle,
-        promptText: buildHandoffOpenerPrompt(handoffPath, info.title, lang),
-      });
-      return { ok: true, status: 'done', newConversationId, handoffPath };
+      return executeFastColdHandoff({ appData, convId, projectId, lang });
+    }
+
+    // Auto-fallback to 0-Token Fast Cold Handoff if active quota pool is locked at 0%
+    try {
+      const [quotas, snap] = await Promise.all([
+        getQuotas({ force: false }),
+        getContextSnapshotCached(convId, []),
+      ]);
+      if (isQuotaLockedForModel(quotas, snap?.model?.id)) {
+        return executeFastColdHandoff({
+          appData,
+          convId,
+          projectId,
+          lang,
+          fallback: 'quota_locked',
+        });
+      }
+    } catch {
+      // proceed with AI handoff attempt
     }
 
     // AI summary handoff mode
@@ -484,8 +493,26 @@ app.api(
       if (now - v.startedAt > 5 * 60_000) handoffJobs.delete(k);
     }
 
+    const aiPrompt =
+      lang === 'en'
+        ? `[AGY Pilot Handoff] Please immediately use \`write_file\` (with \`Overwrite: true\`) to write a concise handoff summary of this conversation to \`${handoffPath}\` (covering: 1. Goal, 2. Completed Work, 3. Modified Files, 4. Pending Risks, 5. Exact Next Step), then reply in one short line that handoff is ready. Do not edit any workspace files.`
+        : `[AGY Pilot 一键交接] 请立刻用 \`write_file\`（\`Overwrite: true\`）把本会话的精简交接摘要写入 \`${handoffPath}\`（包含：1. 当前目标、2. 已完成工作、3. 涉及改动文件、4. 遗留风险、5. 明确下一步），写完后用一句话回复即可，不要修改其他工作区文件。`;
+
+    try {
+      await execAgentApiAsync(['send-message', convId, aiPrompt], { projectId });
+    } catch {
+      return executeFastColdHandoff({
+        appData,
+        convId,
+        projectId,
+        lang,
+        fallback: 'send_error',
+      });
+    }
+
     const jobId = randomUUID();
     handoffJobs.set(jobId, {
+      appData,
       convId,
       projectId,
       origTitle: title || convId.slice(0, 8),
@@ -494,15 +521,10 @@ app.api(
       startedAt: now,
       creating: false,
       done: false,
+      fallback: null,
       newConversationId: '',
     });
 
-    const aiPrompt =
-      lang === 'en'
-        ? `[AGY Pilot Handoff] Please immediately use \`write_file\` (with \`Overwrite: true\`) to write a concise handoff summary of this conversation to \`${handoffPath}\` (covering: 1. Goal, 2. Completed Work, 3. Modified Files, 4. Pending Risks, 5. Exact Next Step), then reply in one short line that handoff is ready. Do not edit any workspace files.`
-        : `[AGY Pilot 一键交接] 请立刻用 \`write_file\`（\`Overwrite: true\`）把本会话的精简交接摘要写入 \`${handoffPath}\`（包含：1. 当前目标、2. 已完成工作、3. 涉及改动文件、4. 遗留风险、5. 明确下一步），写完后用一句话回复即可，不要修改其他工作区文件。`;
-
-    await execAgentApiAsync(['send-message', convId, aiPrompt], { projectId });
     return { ok: true, status: 'pending', jobId, handoffPath };
   },
   'POST'
@@ -518,12 +540,10 @@ app.api(
       return {
         ok: true,
         status: 'done',
+        ...(job.fallback ? { fallback: job.fallback } : {}),
         newConversationId: job.newConversationId,
         handoffPath: job.handoffPath,
       };
-    }
-    if (Date.now() - job.startedAt > 95_000) {
-      return { ok: false, status: 'timeout' };
     }
 
     const st = statOf(job.handoffPath);
@@ -547,6 +567,29 @@ app.api(
           newConversationId: newId,
           handoffPath: job.handoffPath,
         };
+      } catch (err) {
+        job.creating = false;
+        return { ok: false, status: 'error', error: err.message };
+      }
+    }
+
+    // Auto-fallback after 45s so handoff never gets stuck when agent is busy/stalled
+    if (Date.now() - job.startedAt > 45_000) {
+      if (job.creating) return { ok: true, status: 'pending' };
+      job.creating = true;
+      try {
+        const fastRes = await executeFastColdHandoff({
+          appData: job.appData,
+          convId: job.convId,
+          projectId: job.projectId,
+          lang: job.lang,
+          fallback: 'timeout',
+        });
+        job.done = true;
+        job.fallback = 'timeout';
+        job.newConversationId = fastRes.newConversationId;
+        job.handoffPath = fastRes.handoffPath;
+        return fastRes;
       } catch (err) {
         job.creating = false;
         return { ok: false, status: 'error', error: err.message };

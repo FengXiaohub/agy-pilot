@@ -38,6 +38,7 @@ node -e '
 ' "${VERSION}"
 
 echo "==> [2/6] Checking JS/ESM syntax..."
+node --check scripts/install.mjs
 for f in sidecars/pilot/*.mjs sidecars/pilot/*.js; do
   node --check "$f"
 done
@@ -66,6 +67,7 @@ rsync -a \
   --exclude='dist' \
   --exclude='AGENTS.md' \
   --exclude='HANDOFF.md' \
+  --exclude='assets/preview-*.png' \
   "${REPO_DIR}/" "${STAGE_DIR}/agy-pilot/"
 
 ZIP_PATH="${REPO_DIR}/dist/agy-pilot-${TAG}.zip"

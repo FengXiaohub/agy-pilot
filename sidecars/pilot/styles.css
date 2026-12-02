@@ -43,8 +43,8 @@
   --f-gpt: #4f46e5;
   --f-other: #64748b;
 
-  --p-font: var(--font-family, "Google Sans Flex", "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
-  --p-mono: var(--editor-font-family, "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  --p-font: var(--font-family, "Google Sans Flex", "Google Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif);
+  --p-mono: var(--editor-font-family, "Google Sans Code", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --pad-x: 16px;
 }
@@ -343,9 +343,17 @@ button { cursor: pointer; }
 }
 .quota-line {
   display: grid;
-  grid-template-columns: minmax(38px, 1fr) auto auto;
+  grid-template-columns: 15px minmax(34px, 1fr) auto auto;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+}
+.quota-win {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--p-fg-muted);
+  opacity: 0.78;
+  letter-spacing: -0.02em;
+  line-height: 1;
 }
 .mini-track {
   width: 100%;
@@ -834,62 +842,7 @@ button { cursor: pointer; }
   display: block;
 }
 
-/* ---------------- Band 3: Smart Diagnosis (Restrained, No Colored Left Bars) ---------------- */
-.advisor-band {
-  gap: 8px;
-}
-.adv-list {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.adv-row {
-  display: grid;
-  grid-template-columns: 10px minmax(0, 1fr);
-  gap: 8px;
-  align-items: start;
-}
-.adv-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  margin-top: 6px;
-  justify-self: center;
-  background: var(--p-ok);
-}
-.adv-dot.warn { background: var(--p-warn); }
-.adv-dot.danger { background: var(--p-danger); }
-
-.adv-content {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.adv-title {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--p-fg);
-  line-height: 1.4;
-}
-.adv-body {
-  font-size: 12px;
-  color: var(--p-fg-muted);
-  line-height: 1.45;
-}
-.adv-inline-cta {
-  align-self: flex-start;
-  margin-top: 3px;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--p-primary);
-}
-.adv-inline-cta:hover { text-decoration: underline; }
-
-/* ---------------- Band 4: Full Usage & Cost Analytics ---------------- */
+/* ---------------- Band 3: Full Usage & Cost Analytics ---------------- */
 .usage-band {
   gap: 0;
   padding-top: 20px;
@@ -901,6 +854,31 @@ button { cursor: pointer; }
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 10px;
+}
+.usage-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.share-trigger {
+  border: 1px solid var(--p-border);
+  background: transparent;
+  padding: 2px 7px;
+  height: 22px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--p-fg-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background-color 130ms var(--ease-out), color 130ms var(--ease-out), border-color 130ms var(--ease-out);
+}
+.share-trigger:hover {
+  background: var(--p-hover);
+  color: var(--p-fg);
+  border-color: color-mix(in srgb, var(--p-fg) 18%, transparent);
 }
 
 .fx-wrap {
@@ -963,13 +941,13 @@ button { cursor: pointer; }
 
 .usage-toolbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 14px;
+  gap: 6px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--p-border);
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 #usage-content {
@@ -980,21 +958,25 @@ button { cursor: pointer; }
 
 .scope-wrap {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  max-width: 210px;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 68px;
+  max-width: 220px;
 }
 .scope-select {
   appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
   background: var(--p-fill);
   border: 1px solid var(--p-border);
   border-radius: 6px;
-  padding: 3.5px 24px 3.5px 8px;
-  font-size: 12px;
+  padding: 0 20px 0 7px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--p-fg);
-  max-width: 100%;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -1006,7 +988,7 @@ button { cursor: pointer; }
 }
 .scope-chev {
   position: absolute;
-  right: 7px;
+  right: 6px;
   pointer-events: none;
   fill: none;
   stroke: var(--p-fg-muted);
@@ -1017,9 +999,23 @@ button { cursor: pointer; }
 
 .usage-toolbar-right {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+}
+.usage-toolbar .segmented {
+  height: 26px;
+  flex-shrink: 0;
+}
+.usage-toolbar .seg-btn {
+  padding: 2px 5.5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+@container (max-width: 290px) {
+  .usage-toolbar { flex-wrap: wrap; }
+  .scope-wrap { flex: 1 1 100%; max-width: none; }
 }
 
 /* Compact Balanced 2-Column Usage Summary: Tokens (Left) | Cost & Savings (Right) */
@@ -1164,19 +1160,6 @@ button { cursor: pointer; }
   border-radius: 50%;
   flex-shrink: 0;
 }
-
-.solo-reset {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--p-border);
-  background: var(--p-fill);
-  color: var(--p-fg-2);
-  font-size: 11px;
-  padding: 1px 7px;
-  border-radius: 999px;
-}
-.solo-reset:hover { background: var(--p-press); }
 
 .chart-stage {
   position: relative;
@@ -1380,6 +1363,86 @@ button { cursor: pointer; }
   color: var(--p-fg-muted);
   border: 1px dashed var(--p-border);
   border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.empty-jump-btn {
+  border: 1px solid color-mix(in srgb, var(--p-primary) 34%, transparent);
+  background: color-mix(in srgb, var(--p-primary) 10%, transparent);
+  color: var(--p-primary);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  transition: background-color 130ms var(--ease-out);
+}
+.empty-jump-btn:hover {
+  background: color-mix(in srgb, var(--p-primary) 18%, transparent);
+}
+
+/* ---------------- Shareable Savings Card Modal ---------------- */
+.share-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.44);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.share-sheet {
+  width: min(350px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: var(--p-surface);
+  border: 1px solid var(--p-border);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.share-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.share-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--p-fg);
+}
+.share-canvas-wrap {
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--p-border);
+  background: var(--p-bg);
+}
+#share-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.share-feedback {
+  font-size: 11.5px;
+  color: var(--p-ok);
+  text-align: center;
+}
+.share-feedback.error {
+  color: var(--p-danger);
+}
+.share-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 @container (max-width: 360px) {

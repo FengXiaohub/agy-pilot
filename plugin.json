@@ -1,13 +1,15 @@
 {
   "name": "agy-pilot",
   "displayName": "AGY Pilot",
-  "version": "1.2.2",
-  "description": "All-in-one Session, Quota & Cost Copilot for Antigravity: 5h/7d live quotas, context health, model value advisor, RMB/USD cost breakdown, and one-click session handoff.",
+  "version": "1.3.0",
+  "description": "All-in-one Session, Quota & Cost Copilot for Antigravity: 5h/7d live quotas, context health, Retina savings card, and resilient session handoff.",
   "author": "FengXiaohub",
+  "homepage": "https://github.com/FengXiaohub/agy-pilot",
+  "repository": "https://github.com/FengXiaohub/agy-pilot",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open AGY Pilot to check my quota, context health, and session cost",
-    "Check whether my current model choice is cost-effective",
-    "Help me hand off or compress the current conversation"
+    "打开 AGY Pilot 查看实时 5h/7d 配额、上下文水位与算力消费",
+    "Open AGY Pilot to inspect quota, context breakdown, and savings card",
+    "帮我检查当前会话上下文占用，决定原地压缩还是一键交接切新窗"
   ]
 }

@@ -1,9 +1,9 @@
 /**
- * AGY Pilot v1.2.0 frontend.
- * Flat Operate-mode UI: minimalist weekday quotas, deterministic context headroom,
- * 3 side-by-side core actions (AI Handoff / 0-Token Clean Chat / Copy /compact),
- * editable USD/CNY FX rate, default-to-current-project 24h Token analytics,
- * and dynamic official Antigravity Model ordering.
+ * AGY Pilot v1.3.0 frontend.
+ * Flat Operate-mode UI: minimalist 5h/7d weekday quotas, deterministic context headroom,
+ * 3 side-by-side core actions (AI Handoff w/ 0-Token fast fallback / 0-Token Clean Chat / Copy /compact),
+ * Retina shareable savings card, editable USD/CNY FX rate, single-row project/period/metric toolbar
+ * with automatic period stepping, dynamic official Antigravity Model ordering, and incremental polling.
  */
 (() => {
   const POLL_MS = 2000;
@@ -40,17 +40,22 @@
       compactedMeta: (n) => `已压缩 ${n} 次`,
       handoffPrimary: '写交接切新窗',
       handoffWorking: (sec) => `提炼中 ${sec}s…`,
+      handoffFastWorking: '冷交接中…',
       blankPrimary: '0 Token 开新窗',
       blankWorking: '创建中…',
       compactPrimary: '复制 /compact',
       whyLabelRec: '推荐',
-      whyHandoff: '上下文接近上限或已多次压缩时，总结核心背景无缝切新窗，避免失忆与高开销。',
+      whyHandoff: '上下文接近上限或已多次压缩时，总结核心背景无缝切新窗（按住 Alt 点击可 0 Token 秒切，配额满或超时自动降级冷交接）。',
       whyBlank: '准备切换无关新话题时，0 额度消耗直接开干净新窗，完全不背旧上下文包袱。',
       whyCompact: '同任务还想留在当前窗口继续聊时，复制后在输入框粘贴回车，压掉旧输出释放空间。',
       toastCompactOk: '已复制 /compact — 点左侧输入框 ⌘V 回车即可压缩。',
       toastCompactFail: '请在左侧输入框手动输入 /compact 并回车。',
       toastHandoffDone: '交接完成，已自动打开并跳转到新会话。',
+      toastHandoffFastDone: '已完成 0 Token 极速冷交接，已跳转到新会话。',
+      toastHandoffFallback: '当前会话忙碌或配额受限，已自动降级为 0 Token 极速冷交接并打开新会话。',
       toastBlankDone: '已创建空白新会话（0 Token，不复用旧上下文）。',
+      toastSyncRatesOk: '已同步最新公开 API 参考单价。',
+      toastSyncRatesFail: '暂未能连接单价源，继续使用内置离线参考费率。',
       catTools: '工具与文件输出',
       catDialogue: '对话与模型思考',
       catBaseline: '规则和技能',
@@ -59,13 +64,16 @@
       catTips: {
         tools: '助手读过的文件、命令输出与搜索结果，通常是上下文暴涨的主因。展开下方「技术明细」可定位最重的具体工具调用。',
         dialogue: '你的历次提问、助手回复以及模型内部推理过程（Thinking）累计占用的上下文。',
-        baseline: '系统提示词、全局/项目规则与已装技能目录的基础占用（空白新窗天生占 3%–6%，未发消息不扣额度）。展开「技术明细」可点开对应文件精简。',
+        baseline: '系统提示词、全局/项目规则、已启用 MCP 与已装技能目录的基础占用（空白新窗天生占 3%–6%，未发消息不扣额度）。展开「技术明细」可定位最重项。',
         compacted: '执行 /compact 或系统自动压缩后留存的历史摘要（Checkpoint）。若多次压缩后仍偏大，建议直接「写交接切新窗」。',
       },
       techSummary: '展开技术明细',
       techTools: '占用最高的工具调用',
+      techMcp: '已启用 MCP 服务',
+      techMcpTools: (n) => `${n} 工具`,
       techRules: '已加载规则',
-      techSkills: '已触发技能',
+      techSkills: '技能占用',
+      techSkillsCatalog: (n) => `已装技能目录常驻索引（共 ${n} 个）`,
       techGrowth: '上下文增长曲线',
       openFile: '打开',
       noTechItems: '暂无明细',
@@ -73,21 +81,40 @@
       blankBaselineMeta: '空白新窗 · 仅含系统与规则基础占用（0 额度消耗）',
       helpTitle: '使用说明',
       helpItems: [
-        { k: '顶部双条配额', v: '上行为 5 小时短窗、下行为 7 天周窗，右侧显示下次刷新星期与时间。' },
-        { k: '新窗为何自带 3%–6% 占用', v: '这是系统指令、全局规则与已装技能目录的基础估算，未发消息不消耗额度。' },
+        { k: '顶部 5h / 7d 双条配额', v: '上行为 5 小时短窗、下行为 7 天周窗，右侧显示下次刷新星期与时间。' },
+        { k: '新窗为何自带 3%–6% 占用', v: '这是系统指令、全局规则、已启用 MCP 与已装技能目录的基础估算，未发消息不消耗额度。' },
         {
           k: '三个按钮怎么选',
           lines: [
-            '继续当前任务点「写交接切新窗」',
+            '继续当前任务点「写交接切新窗」（按住 Alt 点击可 0 Token 秒切）',
             '换新话题点「0 Token 开新窗」',
             '原地瘦身点「复制 /compact」后在输入框粘贴回车',
           ],
         },
-        { k: '消费与汇率', v: '按公开 API 标准单价折算供参考，点右上角汇率可随时微调。' },
+        { k: '消费、汇率与战报卡', v: '默认 100% 纯本地离线单价折算，点汇率可微调或手动同步单价；点「战报卡」可生成高清省钱分享图。' },
       ],
       usageTitle: '模型消费与统计',
       fxSave: '确定',
       fxReset: '6.65',
+      fxSync: '同步单价',
+      fxSyncing: '同步中…',
+      shareBtn: '战报卡',
+      shareModalTitle: 'AI 算力与省钱战报',
+      shareCopyImg: '复制图片',
+      shareSaveImg: '保存 PNG',
+      shareCopyText: '复制文案',
+      shareCopiedImg: '已复制高清战报图，可直接粘贴到小红书/微信！',
+      shareSavedFallback: '当前环境不支持图片剪贴板，已自动保存 PNG 图片。',
+      shareSavedImg: '已保存高清 PNG 战报图。',
+      shareCopiedText: '已复制战报文案！',
+      shareHeroLabel: 'Prompt 缓存累计省下',
+      shareOrigCost: (orig, spend) => `API 原价 ${orig} · 折算仅 ${spend}`,
+      shareSavedPct: (p) => `狂省 ${p}`,
+      shareStatTokens: '总处理 Token',
+      shareStatCache: '缓存命中率',
+      shareStatCalls: '调用 / 会话',
+      shareTopModels: '主力模型分布',
+      shareFooter: 'Google Antigravity 2.0 原生插件 · github.com/FengXiaohub/agy-pilot',
       scopeAll: '所有会话',
       scopeCurrent: '当前会话',
       scopeNoProject: '无项目',
@@ -132,6 +159,8 @@
       sessCount: (n) => `${n} 会话`,
       callsCount: (n) => `${n} 次`,
       usageEmpty: '当前筛选范围内暂无消费记录，可切换范围或更长时间窗口。',
+      usageEmptyPeriod: (curP) => `当前项目在近 ${curP} 内暂无调用记录`,
+      usageJumpPeriod: (nextP, tok) => `查看近 ${nextP}（${tok} Token）`,
       today: '今天',
       weekdays: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
     },
@@ -151,17 +180,22 @@
       compactedMeta: (n) => `Compacted ${n}×`,
       handoffPrimary: 'Handoff & New',
       handoffWorking: (sec) => `Handoff ${sec}s…`,
+      handoffFastWorking: 'Fast handoff…',
       blankPrimary: '0-Tok New',
       blankWorking: 'Opening…',
       compactPrimary: 'Copy /compact',
       whyLabelRec: 'Suggested',
-      whyHandoff: 'Best when context is tight or heavily compacted — summarizes state into a fresh chat to prevent drift.',
+      whyHandoff: 'Summarizes state into a fresh chat (Alt+Click for instant 0-token cold handoff; auto-falls back if busy or quota locked).',
       whyBlank: 'Best when switching topics — opens a blank chat at 0 tokens without carrying old context.',
       whyCompact: 'Best to stay in this thread — paste /compact and press Enter to trim old tool outputs.',
       toastCompactOk: 'Copied /compact — paste into the chat box and press Enter.',
       toastCompactFail: 'Type /compact in the chat box and press Enter.',
       toastHandoffDone: 'Handoff complete — switched to the new conversation.',
+      toastHandoffFastDone: '0-token fast cold handoff complete — switched to the new chat.',
+      toastHandoffFallback: 'Agent busy or quota locked — auto-completed via 0-token fast cold handoff.',
       toastBlankDone: 'Opened a clean 0-token conversation (no context reused).',
+      toastSyncRatesOk: 'Synced latest public API reference rates.',
+      toastSyncRatesFail: 'Could not reach rate feed — keeping built-in offline rates.',
       catTools: 'Tool & File Outputs',
       catDialogue: 'Chat & Reasoning',
       catBaseline: 'Rules & Skills',
@@ -170,13 +204,16 @@
       catTips: {
         tools: 'File reads, terminal logs, and search results — usually the biggest driver of context growth. Expand Technical details below to inspect top calls.',
         dialogue: 'Your prompts, assistant replies, and internal reasoning tokens accumulated across turns.',
-        baseline: 'System prompt, active rules, and installed skill catalog (3%–6% on a blank chat, 0 quota spent until you send a message). Expand Technical details to inspect files.',
+        baseline: 'System prompt, active rules, enabled MCP servers, and installed skill catalog (3%–6% on a blank chat, 0 quota spent until you send a message).',
         compacted: 'Summary checkpoint retained after /compact or auto-compaction. If large after multiple compactions, prefer Handoff & New.',
       },
       techSummary: 'Technical details',
       techTools: 'Heaviest tool calls',
+      techMcp: 'Active MCP servers',
+      techMcpTools: (n) => `${n} tools`,
       techRules: 'Active rules',
-      techSkills: 'Loaded skills',
+      techSkills: 'Skills footprint',
+      techSkillsCatalog: (n) => `Installed skill catalog index (${n})`,
       techGrowth: 'Context growth',
       openFile: 'Open',
       noTechItems: 'No details yet',
@@ -184,21 +221,40 @@
       blankBaselineMeta: 'Clean chat · static system & rules baseline only (0 quota spent)',
       helpTitle: 'Quick Guide',
       helpItems: [
-        { k: 'Top quota bars', v: 'Top bar = 5-hour window, bottom bar = 7-day weekly window, with reset weekday on the right.' },
-        { k: 'Why new chats show 3%–6%', v: 'Static baseline for system prompt, rules, and installed skill catalog — 0 API tokens spent until you send a message.' },
+        { k: '5h / 7d quota bars', v: 'Top bar = 5-hour window, bottom bar = 7-day weekly window, with reset weekday on the right.' },
+        { k: 'Why new chats show 3%–6%', v: 'Static baseline for system prompt, rules, active MCP servers, and installed skill catalog — 0 quota spent until you send a message.' },
         {
           k: 'Three actions',
           lines: [
-            'Continue current task: click "Handoff & New"',
-            'Switch to a new topic: click "0-Tok New"',
-            'Trim in-place: click "Copy /compact", paste & press Enter',
+            'Continue task: "Handoff & New" (Alt+Click for instant 0-token cold handoff)',
+            'New topic: "0-Tok New"',
+            'Trim in-place: "Copy /compact", paste & press Enter',
           ],
         },
-        { k: 'Cost & FX rate', v: 'API-equivalent reference spend. Click the rate badge to adjust USD/CNY anytime.' },
+        { k: 'Offline rates & Share card', v: '100% offline reference pricing by default. Click the FX rate to adjust or sync; click "Share" for a Retina summary card.' },
       ],
       usageTitle: 'Usage & Cost',
       fxSave: 'Save',
       fxReset: '6.65',
+      fxSync: 'Sync',
+      fxSyncing: 'Syncing…',
+      shareBtn: 'Share',
+      shareModalTitle: 'AI Usage & Savings Card',
+      shareCopyImg: 'Copy PNG',
+      shareSaveImg: 'Save PNG',
+      shareCopyText: 'Copy Text',
+      shareCopiedImg: 'Copied Retina PNG card to clipboard!',
+      shareSavedFallback: 'Clipboard image blocked here — saved PNG automatically.',
+      shareSavedImg: 'Saved Retina PNG card.',
+      shareCopiedText: 'Copied summary text!',
+      shareHeroLabel: 'Saved by Prompt Cache',
+      shareOrigCost: (orig, spend) => `List API ${orig} → Est. ${spend}`,
+      shareSavedPct: (p) => `Saved ${p}`,
+      shareStatTokens: 'Total Tokens',
+      shareStatCache: 'Cache Hit',
+      shareStatCalls: 'Calls / Chats',
+      shareTopModels: 'Top Models',
+      shareFooter: 'Native Copilot for Antigravity 2.0 · github.com/FengXiaohub/agy-pilot',
       scopeAll: 'All usage',
       scopeCurrent: 'This chat',
       scopeNoProject: 'No project',
@@ -243,6 +299,8 @@
       sessCount: (n) => `${n} chats`,
       callsCount: (n) => `${n} calls`,
       usageEmpty: 'No usage recorded in this scope and window.',
+      usageEmptyPeriod: (curP) => `No calls recorded for this project in the last ${curP}`,
+      usageJumpPeriod: (nextP, tok) => `View last ${nextP} (${tok} tokens)`,
       today: 'Today',
       weekdays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
     },
@@ -263,6 +321,7 @@
     currency: localStorage.getItem('agy_pilot_currency') === 'usd' ? 'usd' : 'cny',
     fxRate: loadStoredFx(),
     fxEditing: false,
+    syncRatesBusy: false,
     ctxView: localStorage.getItem('agy_pilot_ctxview') === 'grid' ? 'grid' : 'bar',
     hoverCat: null,
     openCatTip: null, // 'tools' | 'dialogue' | 'baseline' | 'compacted' | null
@@ -275,9 +334,14 @@
     bdTab: ['model', 'project', 'session', 'time'].includes(storedBdTab) ? storedBdTab : 'model',
     expandedModels: new Set(),
     hoverChartIdx: null,
+    lastChartClientX: null,
+    lastScopeSig: '',
     helpOpen: false,
+    shareOpen: false,
+    shareFeedback: null,
+    shareFeedbackTimer: null,
     busy: false,
-    handoffElapsed: null, // null | number
+    handoffElapsed: null, // null | number | 'fast'
     blankBusy: false,
     toast: null,
     toastTimer: null,
@@ -290,6 +354,14 @@
   };
 
   const t = () => I18N[state.lang];
+
+  function setHtmlIfChanged(el, nextHtml) {
+    if (!el) return false;
+    if (el._lastHtml === nextHtml) return false;
+    el._lastHtml = nextHtml;
+    el.innerHTML = nextHtml;
+    return true;
+  }
 
   // ---------- Host Theme Sync ----------
   function syncScheme() {
@@ -461,6 +533,7 @@
 
   // ---------- Band 0: Header ----------
   function renderHeaderControls() {
+    const T = t();
     document.querySelectorAll('[data-currency]').forEach((b) => {
       b.classList.toggle('on', b.dataset.currency === state.currency);
     });
@@ -475,7 +548,6 @@
       helpBtn.setAttribute('aria-expanded', String(state.helpOpen));
       pop.classList.toggle('hidden', !state.helpOpen);
       if (state.helpOpen) {
-        const T = t();
         const sep = state.lang === 'zh' ? '：' : ': ';
         pop.innerHTML = `
           <div class="help-title">${esc(T.helpTitle)}</div>
@@ -501,7 +573,7 @@
     const status = $('quota-status');
 
     if (!quotas || !quotas.available) {
-      cols.innerHTML = '';
+      setHtmlIfChanged(cols, '');
       status.textContent = T.quotaUnavailable;
       status.classList.remove('hidden');
       return;
@@ -514,7 +586,7 @@
       status.classList.add('hidden');
     }
 
-    const renderLine = (win, tip) => {
+    const renderLine = (win, shortTag, tip) => {
       if (!win) return '';
       const locked = Boolean(win.disabled && win.remainingPercent <= 0);
       const reset = locked ? T.lockedShort : fmtResetWeekday(win.resetTime);
@@ -522,6 +594,7 @@
       const lvl = locked ? 'danger' : win.level;
       return `
         <div class="quota-line" title="${esc(tip)}">
+          <span class="quota-win num">${esc(shortTag)}</span>
           <div class="mini-track"><div class="mini-fill ${esc(lvl)}" style="width:${pct}%"></div></div>
           <span class="quota-pct num ${esc(lvl)}">${pct}%</span>
           <span class="quota-reset num${locked ? ' locked' : ''}">${esc(reset)}</span>
@@ -534,19 +607,20 @@
       { title: T.claudePool, g: quotas.claudeGpt },
     ].filter((x) => x.g);
 
-    cols.innerHTML = groups
+    const html = groups
       .map(
         ({ title, g }) => `
         <div class="quota-col">
           <div class="quota-pool-name">${esc(title)}</div>
           <div class="quota-bars">
-            ${renderLine(g.fiveHour, T.win5hTip)}
-            ${renderLine(g.weekly, T.win7dTip)}
+            ${renderLine(g.fiveHour, '5h', T.win5hTip)}
+            ${renderLine(g.weekly, '7d', T.win7dTip)}
           </div>
         </div>
       `
       )
       .join('');
+    setHtmlIfChanged(cols, html);
   }
 
   // ---------- Band 2: Context Health, 3 Core Actions & Composition ----------
@@ -585,7 +659,11 @@
     const cBtn = $('btn-compact');
 
     $('btn-handoff-label').textContent =
-      state.handoffElapsed != null ? T.handoffWorking(state.handoffElapsed) : T.handoffPrimary;
+      state.handoffElapsed === 'fast'
+        ? T.handoffFastWorking
+        : state.handoffElapsed != null
+          ? T.handoffWorking(state.handoffElapsed)
+          : T.handoffPrimary;
     $('btn-blank-label').textContent = state.blankBusy ? T.blankWorking : T.blankPrimary;
     $('btn-compact-label').textContent = T.compactPrimary;
 
@@ -741,7 +819,7 @@
       .join('');
 
     const freePct = ((snap.freeTokens / limit) * 100).toFixed(1);
-    $('ctx-rows').innerHTML = `
+    const rowsHtml = `
       ${activeRows}
       <div class="cat-divider" role="separator"></div>
       <div class="cat-row muted-row" data-cat="free">
@@ -751,14 +829,28 @@
         <span class="cat-pct num">${freePct}%</span>
       </div>
     `;
+    setHtmlIfChanged($('ctx-rows'), rowsHtml);
     applyCatHover();
 
-    // Technical details accordion
+    // Technical details accordion (Tools, MCP Servers, Active Rules, Skills & Growth)
     const d = snap.details || {};
     const allowed = snap.allowedFiles || {};
     const tools = (d.heavyToolCalls || []).slice(0, 6);
-    const activeRules = (d.rules || []).filter((r) => r.loaded);
-    const loadedSkills = (d.skills || []).filter((sk) => sk.loaded);
+    const activeMcp = (d.mcpServers || [])
+      .filter((m) => !m.disabled)
+      .map((m) => ({
+        ...m,
+        activeTokens: (m.manifestTokens || 0) + (m.instructionsTokens || 0) + (m.loadedTokens || 0),
+      }))
+      .sort((a, b) => b.activeTokens - a.activeTokens || b.deferredTokens - a.deferredTokens);
+    const activeRules = (d.rules || [])
+      .filter((r) => r.loaded)
+      .sort((a, b) => (b.tokens || 0) - (a.tokens || 0));
+    const allSkills = d.skills || [];
+    const loadedSkills = allSkills
+      .filter((sk) => sk.loaded)
+      .sort((a, b) => (b.bodyTokens || 0) - (a.bodyTokens || 0));
+    const skillIndexTotal = allSkills.reduce((acc, sk) => acc + (sk.indexTokens || 0), 0);
     const turns = d.turnsHistory || [];
     const blocks = [];
 
@@ -774,6 +866,28 @@
               <span class="tech-right num">
                 <span>${fmtTok(item.tokens)}</span>
                 ${item.path && allowed[item.path] ? `<button type="button" class="open-link" data-open-file="${esc(item.path)}">${esc(T.openFile)}</button>` : ''}
+              </span>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      `);
+    }
+
+    if (activeMcp.length > 0) {
+      blocks.push(`
+        <div>
+          <div class="tech-group-title">${esc(T.techMcp)} (${activeMcp.length})</div>
+          ${activeMcp
+            .slice(0, 6)
+            .map(
+              (m) => `
+            <div class="tech-row">
+              <span class="tech-name">${esc(m.name)} (${esc(T.techMcpTools(m.toolCount || 0))})</span>
+              <span class="tech-right num">
+                <span>${fmtTok(m.activeTokens)}</span>
+                ${m.instructionsPath && allowed[m.instructionsPath] ? `<button type="button" class="open-link" data-open-file="${esc(m.instructionsPath)}">${esc(T.openFile)}</button>` : ''}
               </span>
             </div>
           `
@@ -805,10 +919,24 @@
       `);
     }
 
-    if (loadedSkills.length > 0) {
+    if (loadedSkills.length > 0 || (allSkills.length > 0 && skillIndexTotal > 0)) {
+      const topIndexSkills =
+        loadedSkills.length === 0 && skillIndexTotal >= 1000
+          ? [...allSkills].sort((a, b) => (b.indexTokens || 0) - (a.indexTokens || 0)).slice(0, 3)
+          : [];
       blocks.push(`
         <div>
-          <div class="tech-group-title">${esc(T.techSkills)} (${loadedSkills.length})</div>
+          <div class="tech-group-title">${esc(T.techSkills)} (${loadedSkills.length}/${allSkills.length})</div>
+          ${
+            skillIndexTotal > 0
+              ? `
+            <div class="tech-row">
+              <span class="tech-name">${esc(T.techSkillsCatalog(allSkills.length))}</span>
+              <span class="tech-right num"><span>${fmtTok(skillIndexTotal)}</span></span>
+            </div>
+          `
+              : ''
+          }
           ${loadedSkills
             .slice(0, 6)
             .map(
@@ -817,6 +945,19 @@
               <span class="tech-name">${esc(sk.name)}</span>
               <span class="tech-right num">
                 <span>${fmtTok(sk.bodyTokens)}</span>
+                ${sk.path && allowed[sk.path] ? `<button type="button" class="open-link" data-open-file="${esc(sk.path)}">${esc(T.openFile)}</button>` : ''}
+              </span>
+            </div>
+          `
+            )
+            .join('')}
+          ${topIndexSkills
+            .map(
+              (sk) => `
+            <div class="tech-row">
+              <span class="tech-name">· ${esc(sk.name)}</span>
+              <span class="tech-right num">
+                <span>${fmtTok(sk.indexTokens)}</span>
                 ${sk.path && allowed[sk.path] ? `<button type="button" class="open-link" data-open-file="${esc(sk.path)}">${esc(T.openFile)}</button>` : ''}
               </span>
             </div>
@@ -850,13 +991,15 @@
 
     $('ctx-details').classList.remove('hidden');
     $('ctx-details-summary').textContent = T.techSummary;
-    $('ctx-details-count').textContent = `${tools.length + activeRules.length + loadedSkills.length}`;
-    $('ctx-details-body').innerHTML = blocks.length > 0 ? blocks.join('') : `<div class="tech-group-title">${esc(T.noTechItems)}</div>`;
+    $('ctx-details-count').textContent = `${tools.length + activeMcp.length + activeRules.length + loadedSkills.length}`;
+    const detailsHtml = blocks.length > 0 ? blocks.join('') : `<div class="tech-group-title">${esc(T.noTechItems)}</div>`;
+    setHtmlIfChanged($('ctx-details-body'), detailsHtml);
   }
 
   // ---------- Band 3: Full Usage Analytics ----------
   function renderFxControl() {
     const T = t();
+    $('share-card-label').textContent = T.shareBtn;
     const wrap = $('fx-wrap');
     if (state.currency !== 'cny') {
       wrap.classList.add('hidden');
@@ -871,12 +1014,18 @@
       editor.classList.remove('hidden');
       $('fx-save').textContent = T.fxSave;
       $('fx-reset').textContent = T.fxReset;
+      const syncBtn = $('fx-sync');
+      if (syncBtn) {
+        syncBtn.textContent = state.syncRatesBusy ? T.fxSyncing : T.fxSync;
+        syncBtn.disabled = state.syncRatesBusy;
+      }
     } else {
       editor.classList.add('hidden');
       trigger.classList.remove('hidden');
       const rawFx = Number(state.fxRate) || DEFAULT_FX;
       const rateStr = Math.abs(Math.round(rawFx * 100) - rawFx * 100) < 1e-6 ? rawFx.toFixed(2) : String(rawFx);
-      trigger.innerHTML = `<span>1 USD = ¥${esc(rateStr)}</span><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>`;
+      const fxHtml = `<span>1 USD = ¥${esc(rateStr)}</span><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>`;
+      setHtmlIfChanged(trigger, fxHtml);
     }
   }
 
@@ -894,35 +1043,45 @@
   function renderScopeDropdown(scopes, resolvedScope) {
     const T = t();
     const sel = $('scope-select');
-    const general = [];
-    const projects = [];
-    const surfaces = [];
+    if (document.activeElement === sel) return;
 
-    for (const sc of scopes || []) {
-      if (sc.id === 'all' || sc.id === 'current') general.push(sc);
-      else if (sc.id.startsWith('project:')) projects.push(sc);
-      else if (sc.id.startsWith('surface:')) surfaces.push(sc);
-      else general.push(sc);
-    }
-
-    const optHtml = (sc) =>
-      `<option value="${esc(sc.id)}">${esc(localizeScopeLabel(sc))}</option>`;
-
-    const groups = [];
-    if (projects.length) {
-      groups.push(`<optgroup label="${esc(T.scopeGroupProjects)}">${projects.map(optHtml).join('')}</optgroup>`);
-    }
-    if (general.length) {
-      groups.push(`<optgroup label="${esc(T.scopeGroupGeneral)}">${general.map(optHtml).join('')}</optgroup>`);
-    }
-    if (surfaces.length) {
-      groups.push(`<optgroup label="${esc(T.scopeGroupSurfaces)}">${surfaces.map(optHtml).join('')}</optgroup>`);
-    }
-
-    sel.innerHTML = groups.join('');
+    const list = scopes || [];
     const targetVal = resolvedScope || (state.usageScope === 'auto' ? 'all' : state.usageScope);
-    const hasChoice = (scopes || []).some((s) => s.id === targetVal);
-    sel.value = hasChoice ? targetVal : 'all';
+    const hasChoice = list.some((s) => s.id === targetVal);
+    const desiredVal = hasChoice ? targetVal : 'all';
+
+    const scopeSig = `${state.lang}|${list.map((s) => `${s.id}:${localizeScopeLabel(s)}`).join('|')}`;
+    if (scopeSig !== state.lastScopeSig) {
+      state.lastScopeSig = scopeSig;
+      const general = [];
+      const projects = [];
+      const surfaces = [];
+
+      for (const sc of list) {
+        if (sc.id === 'all' || sc.id === 'current') general.push(sc);
+        else if (sc.id.startsWith('project:')) projects.push(sc);
+        else if (sc.id.startsWith('surface:')) surfaces.push(sc);
+        else general.push(sc);
+      }
+
+      const optHtml = (sc) =>
+        `<option value="${esc(sc.id)}">${esc(localizeScopeLabel(sc))}</option>`;
+
+      const groups = [];
+      if (projects.length) {
+        groups.push(`<optgroup label="${esc(T.scopeGroupProjects)}">${projects.map(optHtml).join('')}</optgroup>`);
+      }
+      if (general.length) {
+        groups.push(`<optgroup label="${esc(T.scopeGroupGeneral)}">${general.map(optHtml).join('')}</optgroup>`);
+      }
+      if (surfaces.length) {
+        groups.push(`<optgroup label="${esc(T.scopeGroupSurfaces)}">${surfaces.map(optHtml).join('')}</optgroup>`);
+      }
+      sel.innerHTML = groups.join('');
+    }
+    if (sel.value !== desiredVal) {
+      sel.value = desiredVal;
+    }
   }
 
   function niceAxisMax(rawMax, isCost) {
@@ -1177,7 +1336,7 @@
           ? (b.costUsd - a.costUsd) || (b.processedTokens - a.processedTokens)
           : (b.processedTokens - a.processedTokens) || (b.costUsd - a.costUsd)
       );
-      tbody.innerHTML = list
+      const html = list
         .map((m, idx) => {
           const share = isCost ? m.costShare : m.tokenShare;
           const expanded = state.expandedModels.has(m.model);
@@ -1218,6 +1377,7 @@
           `;
         })
         .join('');
+      setHtmlIfChanged(tbody, html);
       return;
     }
 
@@ -1228,7 +1388,7 @@
           ? (b.costUsd - a.costUsd) || (b.processedTokens - a.processedTokens)
           : (b.processedTokens - a.processedTokens) || (b.costUsd - a.costUsd)
       );
-      tbody.innerHTML = list
+      const html = list
         .map((p, idx) => {
           const share = isCost ? p.costShare : p.tokenShare;
           const color = familyColor(p.family);
@@ -1251,6 +1411,7 @@
           `;
         })
         .join('');
+      setHtmlIfChanged(tbody, html);
       return;
     }
 
@@ -1263,7 +1424,7 @@
             : (b.processedTokens - a.processedTokens) || (b.costUsd - a.costUsd)
         )
         .slice(0, 20);
-      tbody.innerHTML = list
+      const html = list
         .map((s, idx) => {
           const share = isCost ? s.costShare : s.tokenShare;
           const color = familyColor(s.family);
@@ -1286,12 +1447,13 @@
           `;
         })
         .join('');
+      setHtmlIfChanged(tbody, html);
       return;
     }
 
     $('col-primary').textContent = isHourly ? T.colHour : T.colDay;
     const rows = (bd.timeRows || []).filter((r) => r.records > 0 || r.processedTokens > 0);
-    tbody.innerHTML = rows
+    const html = rows
       .map((r, idx) => {
         const share = isCost ? r.costShare : r.tokenShare;
         return `
@@ -1309,6 +1471,7 @@
         `;
       })
       .join('');
+    setHtmlIfChanged(tbody, html);
   }
 
   function renderUsage(scopedUsage) {
@@ -1332,7 +1495,15 @@
     $('usage-content').classList.toggle('hidden', !hasData);
     $('usage-empty').classList.toggle('hidden', hasData);
     if (!hasData) {
-      $('usage-empty').textContent = T.usageEmpty;
+      const sp = scopedUsage?.suggestedPeriod;
+      if (sp?.period) {
+        $('usage-empty').innerHTML = `
+          <span>${esc(T.usageEmptyPeriod(state.usagePeriod))}</span>
+          <button type="button" class="empty-jump-btn" data-period="${esc(sp.period)}">${esc(T.usageJumpPeriod(sp.period, fmtTok(sp.tokens || 0)))}</button>
+        `;
+      } else {
+        $('usage-empty').textContent = T.usageEmpty;
+      }
       return;
     }
 
@@ -1400,10 +1571,356 @@
       })
       .join('');
 
-    $('family-chips').innerHTML = allChip + modelChips;
+    setHtmlIfChanged($('family-chips'), allChip + modelChips);
 
+    const timelineLen = scopedUsage?.timeline?.length || 0;
+    if (state.hoverChartIdx != null && timelineLen > 0) {
+      state.hoverChartIdx = Math.min(state.hoverChartIdx, timelineLen - 1);
+    } else if (timelineLen === 0) {
+      state.hoverChartIdx = null;
+    }
     renderAreaChart(scopedUsage);
+    if (state.hoverChartIdx != null && state.lastChartClientX != null) {
+      updateChartTooltip(scopedUsage, state.lastChartClientX);
+    }
     renderBreakdownTable(scopedUsage);
+  }
+
+  // ---------- Shareable Savings & Usage Card (Retina Canvas 2D) ----------
+  function resolveCanvasHex(colorExpr, isDark) {
+    const map = isDark
+      ? {
+          'var(--f-neon)': '#2dd4bf',
+          'var(--f-carbon)': '#a78bfa',
+          'var(--f-argon)': '#38bdf8',
+          'var(--f-pro)': '#60a5fa',
+          'var(--f-hydrogen)': '#34d399',
+          'var(--f-flash)': '#fbbf24',
+          'var(--f-claude)': '#fb923c',
+          'var(--f-claude-2)': '#fb7185',
+          'var(--f-gpt)': '#818cf8',
+          'var(--f-other)': '#94a3b8',
+        }
+      : {
+          'var(--f-neon)': '#0d9488',
+          'var(--f-carbon)': '#7c3aed',
+          'var(--f-argon)': '#0284c7',
+          'var(--f-pro)': '#2563eb',
+          'var(--f-hydrogen)': '#059669',
+          'var(--f-flash)': '#d97706',
+          'var(--f-claude)': '#ea580c',
+          'var(--f-claude-2)': '#e11d48',
+          'var(--f-gpt)': '#4f46e5',
+          'var(--f-other)': '#64748b',
+        };
+    return map[colorExpr] || (isDark ? '#60a5fa' : '#2563eb');
+  }
+
+  function fillRoundRect(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  function getActiveScopeDisplay(scopedUsage) {
+    const scopes = scopedUsage?.scopes || [];
+    const hit = scopes.find((s) => s.id === scopedUsage?.scope);
+    return hit ? localizeScopeLabel(hit) : t().scopeAll;
+  }
+
+  function drawShareCardCanvas(canvas, scopedUsage) {
+    const T = t();
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    const totals = scopedUsage?.totals || {};
+    const models = (scopedUsage?.breakdown?.models || []).slice(0, 4);
+    const grossUsd = (totals.costUsd || 0) + (totals.cacheSavingsUsd || 0);
+    const saveRatio = grossUsd > 0 ? (totals.cacheSavingsUsd || 0) / grossUsd : 0;
+    const scopeLabel = getActiveScopeDisplay(scopedUsage);
+    const periodLabel = (scopedUsage?.period || state.usagePeriod).toUpperCase();
+
+    const W = 720;
+    const H = 840;
+    const dpr = 2;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    const fontStack = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif';
+    const bg = isDark ? '#14161a' : '#f7f8fa';
+    const cardBg = isDark ? '#1c1f26' : '#ffffff';
+    const subtleBg = isDark ? '#242832' : '#f1f3f6';
+    const border = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.08)';
+    const fg = isDark ? '#f1f5f9' : '#111827';
+    const fg2 = isDark ? '#cbd5e1' : '#374151';
+    const muted = isDark ? '#94a3b8' : '#64748b';
+    const ok = isDark ? '#34d399' : '#059669';
+    const okBg = isDark ? 'rgba(52,211,153,0.14)' : 'rgba(5,150,105,0.10)';
+    const blue = isDark ? '#60a5fa' : '#2563eb';
+
+    // Outer background
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Main card container
+    const pad = 28;
+    fillRoundRect(ctx, pad, pad, W - pad * 2, H - pad * 2, 24);
+    ctx.fillStyle = cardBg;
+    ctx.fill();
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Header: Logo + Brand + Scope/Period Pill
+    const cx = pad + 32;
+    let y = pad + 42;
+
+    // Mini gauge icon
+    ctx.save();
+    ctx.translate(cx + 16, y + 4);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = blue;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, Math.PI * 0.78, Math.PI * 2.22);
+    ctx.stroke();
+    ctx.strokeStyle = ok;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, -Math.PI * 0.5, Math.PI * 0.22);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, 2);
+    ctx.lineTo(7, -6);
+    ctx.strokeStyle = blue;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.fillStyle = ok;
+    ctx.beginPath();
+    ctx.arc(0, 2, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = fg;
+    ctx.font = `700 22px ${fontStack}`;
+    ctx.fillText('AGY Pilot', cx + 40, y + 11);
+
+    // Scope & period pill on right
+    const badgeText = `${scopeLabel} · ${periodLabel}`;
+    ctx.font = `500 15px ${fontStack}`;
+    const bWidth = Math.min(280, ctx.measureText(badgeText).width + 26);
+    const bx = W - pad - 32 - bWidth;
+    fillRoundRect(ctx, bx, y - 13, bWidth, 32, 16);
+    ctx.fillStyle = subtleBg;
+    ctx.fill();
+    ctx.fillStyle = fg2;
+    ctx.textAlign = 'center';
+    ctx.fillText(badgeText.slice(0, 26), bx + bWidth / 2, y + 8);
+    ctx.textAlign = 'left';
+
+    // Hero Savings Block
+    y += 50;
+    const heroH = 192;
+    fillRoundRect(ctx, cx, y, W - (pad + 32) * 2, heroH, 18);
+    ctx.fillStyle = okBg;
+    ctx.fill();
+    ctx.strokeStyle = isDark ? 'rgba(52,211,153,0.28)' : 'rgba(5,150,105,0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = ok;
+    ctx.font = `600 16px ${fontStack}`;
+    ctx.fillText(T.shareHeroLabel, cx + 26, y + 40);
+
+    // Saved percentage pill
+    const pctTag = T.shareSavedPct(fmtPct(saveRatio));
+    ctx.font = `700 15px ${fontStack}`;
+    const pctW = ctx.measureText(pctTag).width + 24;
+    const heroRight = W - pad - 32;
+    fillRoundRect(ctx, heroRight - 24 - pctW, y + 20, pctW, 30, 15);
+    ctx.fillStyle = ok;
+    ctx.fill();
+    ctx.fillStyle = isDark ? '#06281e' : '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(pctTag, heroRight - 24 - pctW / 2, y + 40);
+    ctx.textAlign = 'left';
+
+    // Big Savings Value
+    ctx.fillStyle = ok;
+    ctx.font = `800 58px ${fontStack}`;
+    ctx.fillText(fmtMoney(totals.cacheSavingsUsd || 0), cx + 24, y + 118);
+
+    // Subline: API list vs Est spend
+    ctx.fillStyle = fg2;
+    ctx.font = `500 17px ${fontStack}`;
+    ctx.fillText(
+      T.shareOrigCost(fmtMoney(grossUsd), fmtMoney(totals.costUsd || 0)),
+      cx + 26,
+      y + 162
+    );
+
+    // 3 KPI Columns
+    y += heroH + 22;
+    const innerW = W - (pad + 32) * 2;
+    const colGap = 14;
+    const colW = (innerW - colGap * 2) / 3;
+    const kpis = [
+      { label: T.shareStatTokens, val: fmtTok(totals.processedTokens || 0) },
+      { label: T.shareStatCache, val: fmtPct(totals.cacheHitRate || 0) },
+      { label: T.shareStatCalls, val: `${totals.records || 0} / ${totals.sessions || 0}` },
+    ];
+    kpis.forEach((k, i) => {
+      const kx = cx + i * (colW + colGap);
+      fillRoundRect(ctx, kx, y, colW, 88, 14);
+      ctx.fillStyle = subtleBg;
+      ctx.fill();
+      ctx.fillStyle = muted;
+      ctx.font = `500 14px ${fontStack}`;
+      ctx.fillText(k.label, kx + 18, y + 30);
+      ctx.fillStyle = fg;
+      ctx.font = `700 26px ${fontStack}`;
+      ctx.fillText(k.val, kx + 18, y + 66);
+    });
+
+    // Top Models Breakdown
+    y += 126;
+    ctx.fillStyle = fg;
+    ctx.font = `600 17px ${fontStack}`;
+    ctx.fillText(T.shareTopModels, cx, y);
+    y += 22;
+
+    const maxShare = Math.max(0.01, ...models.map((m) => m.tokenShare || 0));
+    models.forEach((m) => {
+      const col = resolveCanvasHex(familyColor(m.family), isDark);
+      const name = friendlyModelName(m.model);
+      const valStr = `${fmtTok(m.processedTokens)} · ${fmtMoney(m.costUsd)}`;
+
+      // Dot + name
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(cx + 6, y + 14, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = fg;
+      ctx.font = `500 16px ${fontStack}`;
+      ctx.fillText(name, cx + 20, y + 19);
+
+      ctx.fillStyle = fg2;
+      ctx.font = `600 15px ${fontStack}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(valStr, cx + innerW, y + 19);
+      ctx.textAlign = 'left';
+
+      // Progress bar
+      const barY = y + 32;
+      fillRoundRect(ctx, cx, barY, innerW, 8, 4);
+      ctx.fillStyle = subtleBg;
+      ctx.fill();
+      const fillW = Math.max(12, ((m.tokenShare || 0) / maxShare) * innerW);
+      fillRoundRect(ctx, cx, barY, fillW, 8, 4);
+      ctx.fillStyle = col;
+      ctx.fill();
+
+      y += 62;
+    });
+
+    // Footer divider & attribution
+    const footY = H - pad - 34;
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx, footY - 26);
+    ctx.lineTo(cx + innerW, footY - 26);
+    ctx.stroke();
+
+    ctx.fillStyle = muted;
+    ctx.font = `500 14px ${fontStack}`;
+    ctx.fillText(T.shareFooter, cx, footY);
+  }
+
+  function showShareFeedback(text, error = false) {
+    clearTimeout(state.shareFeedbackTimer);
+    state.shareFeedback = { text, error };
+    const el = $('share-feedback');
+    if (el) {
+      el.textContent = text;
+      el.className = `share-feedback${error ? ' error' : ''}`;
+    }
+    state.shareFeedbackTimer = setTimeout(() => {
+      state.shareFeedback = null;
+      if (el) el.classList.add('hidden');
+    }, 3500);
+  }
+
+  function renderShareModal() {
+    const modal = $('share-modal');
+    if (!modal) return;
+    modal.classList.toggle('hidden', !state.shareOpen);
+    if (!state.shareOpen) return;
+
+    const T = t();
+    $('share-modal-title').textContent = T.shareModalTitle;
+    $('share-copy-img').textContent = T.shareCopyImg;
+    $('share-download-img').textContent = T.shareSaveImg;
+    $('share-copy-text').textContent = T.shareCopyText;
+    if (state.data?.scopedUsage) {
+      drawShareCardCanvas($('share-canvas'), state.data.scopedUsage);
+    }
+  }
+
+  function triggerCanvasDownload(canvas) {
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `agy-pilot-${state.usagePeriod}.png`;
+    a.click();
+  }
+
+  async function handleShareCopyImg() {
+    const T = t();
+    const canvas = $('share-canvas');
+    if (!canvas) return;
+    try {
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+      if (blob && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showShareFeedback(T.shareCopiedImg);
+        return;
+      }
+    } catch {
+      // fall through to automatic PNG download
+    }
+    triggerCanvasDownload(canvas);
+    showShareFeedback(T.shareSavedFallback);
+  }
+
+  function handleShareDownloadImg() {
+    const canvas = $('share-canvas');
+    if (!canvas) return;
+    triggerCanvasDownload(canvas);
+    showShareFeedback(t().shareSavedImg);
+  }
+
+  async function handleShareCopyText() {
+    const T = t();
+    const su = state.data?.scopedUsage;
+    const totals = su?.totals || {};
+    const grossUsd = (totals.costUsd || 0) + (totals.cacheSavingsUsd || 0);
+    const saveRatio = grossUsd > 0 ? (totals.cacheSavingsUsd || 0) / grossUsd : 0;
+    const topModels = (su?.breakdown?.models || [])
+      .slice(0, 3)
+      .map((m) => `${friendlyModelName(m.model)} (${fmtTok(m.processedTokens)})`)
+      .join(' / ');
+    const period = (su?.period || state.usagePeriod).toUpperCase();
+    const text =
+      state.lang === 'zh'
+        ? `【AGY Pilot · ${period} AI 算力战报】\n总处理 Token：${fmtTok(totals.processedTokens || 0)}（缓存命中 ${fmtPct(totals.cacheHitRate || 0)}）\nAPI 原价 ${fmtMoney(grossUsd)} → 折算仅 ${fmtMoney(totals.costUsd || 0)}，靠缓存狂省 ${fmtMoney(totals.cacheSavingsUsd || 0)}（省 ${fmtPct(saveRatio)}）！${topModels ? `\n主力模型：${topModels}` : ''}`
+        : `[AGY Pilot · ${period} AI Usage Summary]\nTotal Tokens: ${fmtTok(totals.processedTokens || 0)} (Cache hit ${fmtPct(totals.cacheHitRate || 0)})\nAPI list ${fmtMoney(grossUsd)} -> Est. ${fmtMoney(totals.costUsd || 0)} — Saved ${fmtMoney(totals.cacheSavingsUsd || 0)} (${fmtPct(saveRatio)}) via prompt cache!${topModels ? `\nTop models: ${topModels}` : ''}`;
+    await copyTextSafe(text);
+    showShareFeedback(T.shareCopiedText);
   }
 
   function renderAll() {
@@ -1418,16 +1935,18 @@
     renderQuotas(state.data.quotas);
     renderContext(state.data.contextSnap, state.data.advisor);
     renderUsage(state.data.scopedUsage);
+    if (state.shareOpen) renderShareModal();
   }
 
   // ---------- Polling ----------
-  async function poll(force = false, forceQuota = false) {
+  async function poll(force = false, forceQuota = false, autoPeriod = false) {
     const conv = window.sidecar?.conversationId || state.fallbackConvId || '';
     const qs = new URLSearchParams();
     if (conv) qs.set('conversationId', conv);
     if (state.workspaces.length) qs.set('workspaces', state.workspaces.join('|'));
     qs.set('usageScope', state.usageScope);
     qs.set('usagePeriod', state.usagePeriod);
+    if (autoPeriod) qs.set('autoPeriod', '1');
     if (state.usageFamily) qs.set('usageFamily', state.usageFamily);
     qs.set('cnyPerUsd', String(state.fxRate));
     qs.set('tz', state.timeZone);
@@ -1440,6 +1959,10 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
       if (payload.unchanged) return;
+      if (payload.usagePeriod && payload.usagePeriod !== state.usagePeriod) {
+        state.usagePeriod = payload.usagePeriod;
+        localStorage.setItem('agy_pilot_v3_period', state.usagePeriod);
+      }
       state.etag = payload.etag || '';
       state.data = payload;
       renderAll();
@@ -1511,23 +2034,28 @@
     }
   }
 
-  async function handleAiHandoff() {
+  async function handleAiHandoff(fastRequested = false) {
     const T = t();
     const convId = window.sidecar?.conversationId || state.data?.conversationId || state.fallbackConvId;
     state.busy = true;
-    state.handoffElapsed = 0;
+    state.handoffElapsed = fastRequested ? 'fast' : 0;
     renderActionBar(state.data?.contextSnap);
 
     try {
       const res = await apiPost('/api/action/handoff', {
         conversationId: convId,
-        mode: 'ai',
+        mode: fastRequested ? 'fast' : 'ai',
         lang: state.lang,
       });
       if (res.status === 'done' && res.newConversationId) {
         state.busy = false;
         state.handoffElapsed = null;
-        showToast(T.toastHandoffDone);
+        const msg = res.fallback
+          ? T.toastHandoffFallback
+          : fastRequested || res.mode === 'fast'
+            ? T.toastHandoffFastDone
+            : T.toastHandoffDone;
+        showToast(msg);
         window.sidecar?.ui?.toggleConversation?.(res.newConversationId, { focus: true });
         return;
       }
@@ -1543,7 +2071,7 @@
           if (st.status === 'done' && st.newConversationId) {
             state.busy = false;
             state.handoffElapsed = null;
-            showToast(T.toastHandoffDone);
+            showToast(st.fallback ? T.toastHandoffFallback : T.toastHandoffDone);
             window.sidecar?.ui?.toggleConversation?.(st.newConversationId, { focus: true });
             return;
           }
@@ -1564,6 +2092,26 @@
     state.busy = false;
     state.handoffElapsed = null;
     renderActionBar(state.data?.contextSnap);
+  }
+
+  async function handleSyncRates() {
+    if (state.syncRatesBusy) return;
+    const T = t();
+    state.syncRatesBusy = true;
+    renderFxControl();
+    try {
+      const res = await apiPost('/api/action/sync-rates', {});
+      showToast(res.updated ? T.toastSyncRatesOk : T.toastSyncRatesFail, !res.updated);
+      if (res.updated) {
+        state.etag = '';
+        await poll(true, false);
+      }
+    } catch {
+      showToast(T.toastSyncRatesFail, true);
+    } finally {
+      state.syncRatesBusy = false;
+      renderFxControl();
+    }
   }
 
   function applyFxValue(rawVal) {
@@ -1592,15 +2140,38 @@
     renderHeaderControls();
   });
 
+  $('share-card-btn')?.addEventListener('click', () => {
+    state.shareOpen = true;
+    renderShareModal();
+  });
+  $('share-close')?.addEventListener('click', () => {
+    state.shareOpen = false;
+    renderShareModal();
+  });
+  $('share-modal')?.addEventListener('click', (e) => {
+    if (e.target === $('share-modal')) {
+      state.shareOpen = false;
+      renderShareModal();
+    }
+  });
+  $('share-copy-img')?.addEventListener('click', handleShareCopyImg);
+  $('share-download-img')?.addEventListener('click', handleShareDownloadImg);
+  $('share-copy-text')?.addEventListener('click', handleShareCopyText);
+
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && state.helpOpen) {
-      state.helpOpen = false;
-      renderHeaderControls();
+    if (e.key === 'Escape') {
+      if (state.shareOpen) {
+        state.shareOpen = false;
+        renderShareModal();
+      } else if (state.helpOpen) {
+        state.helpOpen = false;
+        renderHeaderControls();
+      }
     }
   });
 
-  $('btn-handoff-primary').addEventListener('click', () => {
-    if (!state.busy) handleAiHandoff();
+  $('btn-handoff-primary').addEventListener('click', (e) => {
+    if (!state.busy) handleAiHandoff(Boolean(e.altKey || e.shiftKey));
   });
 
   $('btn-new-blank').addEventListener('click', () => {
@@ -1644,7 +2215,7 @@
     localStorage.setItem('agy_pilot_v3_scope', val);
     state.usageFamily = '';
     state.etag = '';
-    poll(true, false);
+    poll(true, false, true);
   });
 
   $('fx-trigger').addEventListener('click', () => {
@@ -1658,6 +2229,7 @@
 
   $('fx-save').addEventListener('click', () => applyFxValue($('fx-input').value));
   $('fx-reset').addEventListener('click', () => applyFxValue(DEFAULT_FX));
+  $('fx-sync')?.addEventListener('click', handleSyncRates);
   $('fx-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') applyFxValue(e.target.value);
     if (e.key === 'Escape') {
@@ -1688,6 +2260,7 @@
   chartStage.addEventListener('pointermove', (e) => {
     const timeline = state.data?.scopedUsage?.timeline || [];
     if (timeline.length === 0) return;
+    state.lastChartClientX = e.clientX;
     const rect = chartStage.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 34) / Math.max(1, rect.width - 42)));
     const idx = Math.round(frac * (timeline.length - 1));
@@ -1698,6 +2271,7 @@
     updateChartTooltip(state.data.scopedUsage, e.clientX);
   });
   chartStage.addEventListener('pointerleave', () => {
+    state.lastChartClientX = null;
     if (state.hoverChartIdx !== null) {
       state.hoverChartIdx = null;
       if (state.data?.scopedUsage) renderAreaChart(state.data.scopedUsage);
@@ -1800,7 +2374,7 @@
       localStorage.setItem('agy_pilot_bd_tab', 'model');
       state.usageFamily = '';
       state.etag = '';
-      poll(true, false);
+      poll(true, false, true);
       return;
     }
 
@@ -1842,7 +2416,7 @@
         ]);
       } catch {}
     }
-    await poll(true, false);
+    await poll(true, false, !storedPeriod);
     schedulePoll();
   })();
 })();

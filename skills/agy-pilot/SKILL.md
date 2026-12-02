@@ -17,4 +17,5 @@ Open or guide the user to the **AGY Pilot** side-pane panel (`agy-pilot/pilot`).
 3. **If not yet enabled**, do not emit a `sidecar://agy-pilot/pilot/` link. Instead, provide:
    - `[AGY Pilot](customization://agy-pilot)`
    - `[Open Sidecars Dashboard](sidecar://dashboard)`
-   Ask the user to enable **AGY Pilot** once so it appears in the side panel `+` menu (`Cmd+T`).
+   Ask the user to enable **AGY Pilot** once so it appears in the side panel `+` menu (`Cmd+T` / `Ctrl+T`).
+4. **If the user asks to install or update from source**, run `node scripts/install.mjs` inside the repository (works across macOS, Windows, and Linux with Node.js 22.5+).
