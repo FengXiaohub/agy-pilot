@@ -71,6 +71,7 @@ export const BASE_MODEL_IDS = {
   1533: 'gemini-4-neon-medium',
   1534: 'gemini-4-neon-low',
   1535: 'gemini-4-neon-xhigh',
+  1537: 'gemini-pro-orchestrator-neon',
   1667: 'gemini-pro-orchestrator',
   1669: 'gemini-flash-worker-agy',
   1681: 'gemini-pro-orchestrator-argon',
@@ -238,6 +239,7 @@ export function isConcreteModelSlug(model) {
   return (
     dynamicSlugSet.has(model) ||
     model === 'gemini-pro-orchestrator' ||
+    model === 'gemini-pro-orchestrator-neon' ||
     model === 'gemini-pro-orchestrator-argon' ||
     model === 'gemini-flash-worker-agy' ||
     /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model)

@@ -7,7 +7,7 @@
 
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -46,6 +46,101 @@ const NO_STORE = { 'Cache-Control': 'no-store' };
 const CONTEXT_IDLE_CACHE_MS = 4000;
 const contextIdleCache = new Map();
 const handoffJobs = new Map();
+
+// ---------------------------------------------------------------------------
+// Persistent UI Preferences (survives SafeContentFrame opaque-origin iframes)
+// ---------------------------------------------------------------------------
+
+const PREFS_PATH = join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-pilot', 'prefs.json');
+let cachedPrefs = null;
+
+function sanitizePrefsPatch(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  if (raw.lang === 'zh' || raw.lang === 'en') out.lang = raw.lang;
+  if (raw.currency === 'cny' || raw.currency === 'usd') out.currency = raw.currency;
+  if (raw.fxRate !== undefined) {
+    const fx = Number(raw.fxRate);
+    if (Number.isFinite(fx) && fx >= 0.1 && fx <= 100) {
+      out.fxRate = Math.round(fx * 10000) / 10000;
+    }
+  }
+  if (raw.ctxView === 'bar' || raw.ctxView === 'grid') out.ctxView = raw.ctxView;
+  if (typeof raw.usageScope === 'string' && raw.usageScope.trim() && raw.usageScope.length <= 160) {
+    out.usageScope = raw.usageScope.trim();
+  }
+  if (['24h', '7d', '30d', '90d'].includes(raw.usagePeriod)) out.usagePeriod = raw.usagePeriod;
+  if (raw.usageMetric === 'tokens' || raw.usageMetric === 'cost') out.usageMetric = raw.usageMetric;
+  if (['model', 'project', 'session', 'time'].includes(raw.bdTab)) out.bdTab = raw.bdTab;
+  return out;
+}
+
+function loadPrefs() {
+  if (cachedPrefs) return { ...cachedPrefs };
+  try {
+    if (existsSync(PREFS_PATH)) {
+      const parsed = JSON.parse(readFileSync(PREFS_PATH, 'utf-8'));
+      cachedPrefs = sanitizePrefsPatch(parsed);
+      return { ...cachedPrefs };
+    }
+  } catch {
+    // ignore corrupt prefs file
+  }
+  cachedPrefs = {};
+  return {};
+}
+
+function savePrefs(patch) {
+  const clean = sanitizePrefsPatch(patch);
+  const next = { ...loadPrefs(), ...clean };
+  cachedPrefs = next;
+  try {
+    mkdirSync(dirname(PREFS_PATH), { recursive: true });
+    const tmp = `${PREFS_PATH}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
+    renameSync(tmp, PREFS_PATH);
+  } catch {
+    // non-fatal if plugin_data is read-only
+  }
+  return { ...next };
+}
+
+const convServiceMetaCache = new Map(); // convId -> { atMs, title, projectId }
+
+async function fetchConvMetaViaService(convId) {
+  if (!convId || !ID_RE.test(convId)) return null;
+  const hit = convServiceMetaCache.get(convId);
+  if (hit && Date.now() - hit.atMs < 15_000) return hit;
+
+  const daemons = discoverLiveDaemons();
+  for (const d of daemons) {
+    try {
+      const res = await fetch(`http://${d.addr}/product.v1.ConversationService/GetConversation`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Connect-Protocol-Version': '1',
+          'x-antigravity-csrf-token': d.csrf,
+          'x-codeium-csrf-token': d.csrf,
+        },
+        body: JSON.stringify({ conversationId: convId }),
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      const conv = json?.conversation || json;
+      const projectId = String(conv?.metadata?.projectId || conv?.metadata?.project_id || '').trim();
+      const title = String(conv?.annotations?.title || conv?.state?.summary || '').trim();
+      const entry = { atMs: Date.now(), projectId, title };
+      if (convServiceMetaCache.size > 100) convServiceMetaCache.clear();
+      convServiceMetaCache.set(convId, entry);
+      return entry;
+    } catch {
+      // try next daemon
+    }
+  }
+  return null;
+}
 
 function parseWorkspaceUris(raw) {
   if (!raw || typeof raw !== 'string') return [];
@@ -132,13 +227,22 @@ async function createConversationViaService({ projectId, modelTier, title, promp
   return id;
 }
 
-function resolveConvMeta(convId) {
+async function resolveConvMeta(convId) {
   const appData = convId && ID_RE.test(convId) ? resolveConversationAppData(convId) : null;
   const meta = appData ? getConversationProjectAndTitle(appData, convId) : { title: '', projectId: '' };
+  let title = meta.title;
+  let projectId = meta.projectId;
+  if ((!projectId || !title) && convId && ID_RE.test(convId)) {
+    const live = await fetchConvMetaViaService(convId);
+    if (live) {
+      if (!projectId && live.projectId) projectId = live.projectId;
+      if (!title && live.title) title = live.title;
+    }
+  }
   return {
     appData,
-    title: meta.title,
-    projectId: meta.projectId || app.config.projectId || '',
+    title,
+    projectId: projectId || app.config.projectId || '',
   };
 }
 
@@ -291,15 +395,15 @@ app.api(
     const timeZone = typeof data.tz === 'string' ? data.tz : undefined;
     const forceQuota = data.forceQuota === '1';
 
-    const [contextSnap, quotas, modelCatalog] = await Promise.all([
+    const [contextSnap, quotas, modelCatalog, , convMeta] = await Promise.all([
       getContextSnapshotCached(conv, workspaceUris),
       getQuotas({ force: forceQuota }),
       getOfficialModelCatalog({ force: forceQuota }),
       refreshAntigravityProjects(),
+      resolveConvMeta(conv),
     ]);
     applyOfficialModelCatalog(modelCatalog);
 
-    const convMeta = resolveConvMeta(conv);
     const convProjScope =
       convMeta.projectId && convMeta.projectId !== 'outside-of-project'
         ? `project:${convMeta.projectId}`
@@ -381,6 +485,10 @@ app.api(
   'GET'
 );
 
+// Persistent UI preferences API (fallback when SafeContentFrame blocks localStorage)
+app.api('/api/prefs', () => ({ ok: true, prefs: loadPrefs() }), 'GET');
+app.api('/api/prefs', (data) => ({ ok: true, prefs: savePrefs(data) }), 'POST');
+
 // Optional manual action: Sync latest API reference rates from LiteLLM (opt-in only)
 app.api(
   '/api/action/sync-rates',
@@ -396,7 +504,7 @@ app.api(
   '/api/action/new-blank',
   async (data) => {
     const convId = String(data.conversationId || app.config.conversationId || '').trim();
-    const { projectId } = resolveConvMeta(convId);
+    const { projectId } = await resolveConvMeta(convId);
     const newConversationId = await createConversationViaService({
       projectId,
       blank: true,
@@ -449,7 +557,7 @@ app.api(
     }
     const mode = data.mode === 'fast' ? 'fast' : 'ai';
     const lang = data.lang === 'en' ? 'en' : 'zh';
-    const { appData, title, projectId } = resolveConvMeta(convId);
+    const { appData, title, projectId } = await resolveConvMeta(convId);
     if (!appData) {
       return { ok: false, error: 'Conversation data directory not found' };
     }

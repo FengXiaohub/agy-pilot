@@ -1,7 +1,7 @@
 {
   "name": "agy-pilot",
   "displayName": "AGY Pilot",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "All-in-one Session, Quota & Cost Copilot for Antigravity: 5h/7d live quotas, context health, Retina savings card, and resilient session handoff.",
   "author": "FengXiaohub",
   "homepage": "https://github.com/FengXiaohub/agy-pilot",

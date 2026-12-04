@@ -73,6 +73,7 @@ function formatModelLabel(slug) {
   const officialName = lookupOfficialDisplayName(id);
   if (officialName && officialName.includes('(')) return officialName;
   if (id === 'gemini-pro-orchestrator') return 'Orchestrator (Carbon)';
+  if (id === 'gemini-pro-orchestrator-neon') return 'Orchestrator (Neon)';
   if (id === 'gemini-pro-orchestrator-argon') return 'Orchestrator (Argon)';
   if (id === 'gemini-flash-worker-agy') return 'Gemini Flash Worker';
   const effortMatch = id.match(/^(.*?)-(extra-low|low|medium|high|xhigh|tiered)$/);
@@ -120,9 +121,14 @@ export function resolveModelContextLimit(rawModel, agyMaxTokenLimit = 0) {
     }
   }
 
-  const agyDefault = modelId.includes('orchestrator')
-    ? 512000
-    : Math.min(modelMaxTokens, 256000);
+  let agyDefault;
+  if (/^claude-(?:opus|sonnet|haiku)-5(?:$|-)/.test(modelId)) {
+    agyDefault = 840000;
+  } else if (/^gemini-4-/.test(modelId) || modelId.includes('orchestrator')) {
+    agyDefault = 512000;
+  } else {
+    agyDefault = Math.min(modelMaxTokens, 256000);
+  }
   const contextLimit = agyMaxTokenLimit > 0 ? agyMaxTokenLimit : agyDefault;
 
   return {
@@ -574,17 +580,34 @@ export async function scanCustomizations(appData, workspaceUris = [], readFileRe
   // --- 1. Rules & Memory Files ---
   const ruleCandidates = [];
   for (const w of workspaceDirs) {
-    for (const fname of ['GEMINI.md', 'AGENTS.md']) {
-      const f = join(w, fname);
-      if (existsSync(f)) ruleCandidates.push({ path: f, scope: 'Workspace', label: fname });
+    // Walk up from workspace to git/repo root for directory-based rules
+    let cur = w;
+    for (let depth = 0; depth < 6; depth++) {
+      for (const fname of ['GEMINI.md', 'AGENTS.md']) {
+        const f = join(cur, fname);
+        if (existsSync(f)) {
+          ruleCandidates.push({
+            path: f,
+            scope: depth === 0 ? 'Workspace' : 'Workspace Parent',
+            label: fname,
+          });
+        }
+      }
+      if (existsSync(join(cur, '.git'))) break;
+      const parent = dirname(cur);
+      if (parent === cur || parent === home) break;
+      cur = parent;
     }
     for (const f of findMarkdownFiles(join(w, '.agents', 'rules'), true)) {
       ruleCandidates.push({ path: f, scope: 'Workspace', label: basename(f) });
     }
   }
-  for (const fname of ['GEMINI.md', 'AGENTS.md']) {
-    const f = join(configDir, fname);
-    if (existsSync(f)) ruleCandidates.push({ path: f, scope: 'Global', label: fname });
+  const geminiRoot = join(home, '.gemini');
+  for (const rootDir of [configDir, geminiRoot]) {
+    for (const fname of ['GEMINI.md', 'AGENTS.md']) {
+      const f = join(rootDir, fname);
+      if (existsSync(f)) ruleCandidates.push({ path: f, scope: 'Global', label: fname });
+    }
   }
   for (const f of findMarkdownFiles(join(configDir, 'rules'), true)) {
     ruleCandidates.push({ path: f, scope: 'Global', label: basename(f) });
@@ -624,9 +647,26 @@ export async function scanCustomizations(appData, workspaceUris = [], readFileRe
   }
 
   // --- 2. Skills (Progressive Disclosure) ---
+  const externalSkillRoots = [];
+  const skillsJson = readJsonSafe(join(configDir, 'skills.json'));
+  if (Array.isArray(skillsJson?.entries)) {
+    for (const entry of skillsJson.entries) {
+      if (!entry || typeof entry.path !== 'string' || !entry.path.trim()) continue;
+      const expanded = entry.path.trim().replace(/^~(?=\/|$)/, home);
+      if (!existsSync(expanded)) continue;
+      externalSkillRoots.push({
+        dir: expanded,
+        scope: 'Global',
+        includeOnly: Array.isArray(entry.include_only) ? new Set(entry.include_only.map(String)) : null,
+        exclude: Array.isArray(entry.exclude) ? new Set(entry.exclude.map(String)) : null,
+      });
+    }
+  }
+
   const skillRoots = [
     ...workspaceDirs.map((w) => ({ dir: join(w, '.agents', 'skills'), scope: 'Workspace' })),
     { dir: join(configDir, 'skills'), scope: 'Global' },
+    ...externalSkillRoots,
     ...plugins.flatMap((p) => {
       const list = [{ dir: join(p.path, 'skills'), scope: `Plugin:${p.name}` }];
       if (existsSync(join(p.path, 'SKILL.md'))) {
@@ -685,6 +725,8 @@ export async function scanCustomizations(appData, workspaceUris = [], readFileRe
     }
     for (const entry of safeReaddirWithTypes(sr.dir)) {
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (sr.includeOnly && !sr.includeOnly.has(entry.name)) continue;
+      if (sr.exclude && sr.exclude.has(entry.name)) continue;
       inspectSkillDir(join(sr.dir, entry.name), sr.scope);
     }
   }

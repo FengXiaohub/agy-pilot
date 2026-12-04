@@ -1,16 +1,67 @@
 /**
- * AGY Pilot v1.3.0 frontend.
- * Flat Operate-mode UI: minimalist 5h/7d weekday quotas, deterministic context headroom,
- * 3 side-by-side core actions (AI Handoff w/ 0-Token fast fallback / 0-Token Clean Chat / Copy /compact),
- * Retina shareable savings card, editable USD/CNY FX rate, single-row project/period/metric toolbar
- * with automatic period stepping, dynamic official Antigravity Model ordering, and incremental polling.
+ * AGY Pilot v1.4.0 frontend.
+ * Flat Operate-mode UI compatible with Antigravity 2.38+ SafeContentFrame:
+ * safe storage + sidecar backend preference persistence, minimalist 5h/7d weekday quotas,
+ * live aux-pane tab title watermark, deterministic context headroom, 3 side-by-side core actions,
+ * Retina shareable savings card, editable USD/CNY FX rate, single-row toolbar, and incremental polling.
  */
 (() => {
   const POLL_MS = 2000;
+  const REMOTE_POLL_MS = 5000;
   const HIDDEN_POLL_MS = 10000;
+  const REMOTE_HIDDEN_POLL_MS = 30000;
   const DEFAULT_FX = 6.65;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const $ = (id) => document.getElementById(id);
+
+  // Extract bootstrap search/config safely for SafeContentFrame (blob: / opaque origin)
+  const rawSearch =
+    (typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' &&
+      window.__ANTIGRAVITY_SIDECAR_SEARCH__) ||
+    location.search ||
+    '';
+  const bootParams = new URLSearchParams(rawSearch.startsWith('?') || !rawSearch ? rawSearch : `?${rawSearch}`);
+  const isRemoteHost = () => window.__ANTIGRAVITY_SIDECAR_CONFIG__?.remoteHost === true;
+  const resolveConvId = () =>
+    window.sidecar?.conversationId ||
+    window.__ANTIGRAVITY_SIDECAR_CONFIG__?.conversationId ||
+    bootParams.get('conversationId') ||
+    '';
+
+  function lsGet(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function lsSet(key, val) {
+    try {
+      if (val == null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, String(val));
+    } catch {
+      // SafeContentFrame opaque iframe blocks localStorage; backend /api/prefs persists instead.
+    }
+  }
+
+  let pendingPrefPatch = {};
+  let prefFlushTimer = null;
+  function savePref(prefKey, value, lsKey) {
+    if (lsKey) lsSet(lsKey, value);
+    pendingPrefPatch[prefKey] = value;
+    clearTimeout(prefFlushTimer);
+    prefFlushTimer = setTimeout(() => {
+      const patch = pendingPrefPatch;
+      pendingPrefPatch = {};
+      const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
+      f('/api/prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      }).catch(() => {});
+    }, 120);
+  }
 
   const FALLBACK_COLORS = [
     'var(--f-neon)',
@@ -161,6 +212,8 @@
       usageEmpty: '当前筛选范围内暂无消费记录，可切换范围或更长时间窗口。',
       usageEmptyPeriod: (curP) => `当前项目在近 ${curP} 内暂无调用记录`,
       usageJumpPeriod: (nextP, tok) => `查看近 ${nextP}（${tok} Token）`,
+      loadErrorMsg: '未能连接到 AGY Pilot 后台服务，请重试或在插件页重新启用 AGY Pilot。',
+      retryBtn: '重新连接',
       today: '今天',
       weekdays: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
     },
@@ -301,34 +354,37 @@
       usageEmpty: 'No usage recorded in this scope and window.',
       usageEmptyPeriod: (curP) => `No calls recorded for this project in the last ${curP}`,
       usageJumpPeriod: (nextP, tok) => `View last ${nextP} (${tok} tokens)`,
+      loadErrorMsg: 'Unable to reach AGY Pilot backend. Retry or toggle AGY Pilot in Plugins.',
+      retryBtn: 'Retry',
       today: 'Today',
       weekdays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
     },
   };
 
   function loadStoredFx() {
-    const v = Number(localStorage.getItem('agy_pilot_fx'));
+    const v = Number(lsGet('agy_pilot_fx'));
     return Number.isFinite(v) && v >= 0.1 && v <= 100 ? v : DEFAULT_FX;
   }
 
-  const storedScope = localStorage.getItem('agy_pilot_v3_scope');
-  const storedPeriod = localStorage.getItem('agy_pilot_v3_period');
-  const storedMetric = localStorage.getItem('agy_pilot_v3_metric');
-  const storedBdTab = localStorage.getItem('agy_pilot_bd_tab');
+  const storedScope = lsGet('agy_pilot_v3_scope');
+  const storedPeriod = lsGet('agy_pilot_v3_period');
+  const storedMetric = lsGet('agy_pilot_v3_metric');
+  const storedBdTab = lsGet('agy_pilot_bd_tab');
 
   const state = {
-    lang: localStorage.getItem('agy_pilot_lang') === 'en' ? 'en' : 'zh',
-    currency: localStorage.getItem('agy_pilot_currency') === 'usd' ? 'usd' : 'cny',
+    lang: lsGet('agy_pilot_lang') === 'en' ? 'en' : 'zh',
+    currency: lsGet('agy_pilot_currency') === 'usd' ? 'usd' : 'cny',
     fxRate: loadStoredFx(),
     fxEditing: false,
     syncRatesBusy: false,
-    ctxView: localStorage.getItem('agy_pilot_ctxview') === 'grid' ? 'grid' : 'bar',
+    ctxView: lsGet('agy_pilot_ctxview') === 'grid' ? 'grid' : 'bar',
     hoverCat: null,
     openCatTip: null, // 'tools' | 'dialogue' | 'baseline' | 'compacted' | null
     hoverAction: null, // 'handoff' | 'blank' | 'compact' | null
     // 'auto' defaults dynamically to the active Antigravity project (fallback: all)
     usageScope: storedScope || 'auto',
     usagePeriod: ['24h', '7d', '30d', '90d'].includes(storedPeriod) ? storedPeriod : '24h',
+    hasStoredPeriod: Boolean(storedPeriod),
     usageMetric: storedMetric === 'cost' ? 'cost' : 'tokens',
     usageFamily: '',
     bdTab: ['model', 'project', 'session', 'time'].includes(storedBdTab) ? storedBdTab : 'model',
@@ -336,6 +392,7 @@
     hoverChartIdx: null,
     lastChartClientX: null,
     lastScopeSig: '',
+    lastTabTitle: '',
     helpOpen: false,
     shareOpen: false,
     shareFeedback: null,
@@ -348,7 +405,7 @@
     etag: '',
     data: null,
     workspaces: [],
-    fallbackConvId: new URLSearchParams(location.search).get('conversationId') || '',
+    fallbackConvId: resolveConvId(),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     timer: null,
   };
@@ -1873,10 +1930,18 @@
   }
 
   function triggerCanvasDownload(canvas) {
-    const a = document.createElement('a');
-    a.href = canvas.toDataURL('image/png');
-    a.download = `agy-pilot-${state.usagePeriod}.png`;
-    a.click();
+    try {
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = `agy-pilot-${state.usagePeriod}.png`;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async function handleShareCopyImg() {
@@ -1923,24 +1988,55 @@
     showShareFeedback(T.shareCopiedText);
   }
 
+  function syncHostTabTitle(snap) {
+    if (!window.sidecar?.ui?.setTabTitle) return;
+    let nextTitle = 'AGY Pilot';
+    if (snap?.found && Number.isFinite(Number(snap.usedPercent))) {
+      const pct = Math.round(Number(snap.usedPercent));
+      nextTitle = pct >= 80 ? `AGY Pilot · ${pct}%!` : `AGY Pilot · ${pct}%`;
+    }
+    if (nextTitle !== state.lastTabTitle) {
+      state.lastTabTitle = nextTitle;
+      try {
+        window.sidecar.ui.setTabTitle(nextTitle);
+      } catch {}
+    }
+  }
+
   function renderAll() {
     renderHeaderControls();
     renderActionBar(state.data?.contextSnap);
     if (!state.data) return;
 
     $('loading').classList.add('hidden');
+    $('load-error')?.classList.add('hidden');
     $('dashboard').classList.remove('hidden');
+    $('live-dot').classList.remove('error');
     $('live-dot').classList.toggle('stale', Boolean(state.data.quotas?.stale));
 
     renderQuotas(state.data.quotas);
     renderContext(state.data.contextSnap, state.data.advisor);
     renderUsage(state.data.scopedUsage);
+    syncHostTabTitle(state.data.contextSnap);
     if (state.shareOpen) renderShareModal();
   }
 
+  function showLoadError(detail = '') {
+    if (state.data) return;
+    const T = t();
+    $('loading')?.classList.add('hidden');
+    const errEl = $('load-error');
+    if (errEl) {
+      $('load-error-msg').textContent = detail ? `${T.loadErrorMsg} (${detail})` : T.loadErrorMsg;
+      $('load-retry-btn').textContent = T.retryBtn;
+      errEl.classList.remove('hidden');
+    }
+    $('live-dot')?.classList.add('error');
+  }
+
   // ---------- Polling ----------
-  async function poll(force = false, forceQuota = false, autoPeriod = false) {
-    const conv = window.sidecar?.conversationId || state.fallbackConvId || '';
+  async function poll(force = false, forceQuota = false, autoPeriod = false, backgroundPoll = false) {
+    const conv = resolveConvId() || state.fallbackConvId || '';
     const qs = new URLSearchParams();
     if (conv) qs.set('conversationId', conv);
     if (state.workspaces.length) qs.set('workspaces', state.workspaces.join('|'));
@@ -1955,27 +2051,34 @@
 
     try {
       const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
-      const res = await f(`/api/pilot?${qs.toString()}`, { method: 'GET' });
+      const init = backgroundPoll
+        ? { method: 'GET', headers: { 'X-Sidecar-Background-Poll': '1' } }
+        : { method: 'GET' };
+      const res = await f(`/api/pilot?${qs.toString()}`, init);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
       if (payload.unchanged) return;
       if (payload.usagePeriod && payload.usagePeriod !== state.usagePeriod) {
         state.usagePeriod = payload.usagePeriod;
-        localStorage.setItem('agy_pilot_v3_period', state.usagePeriod);
+        savePref('usagePeriod', state.usagePeriod, 'agy_pilot_v3_period');
       }
       state.etag = payload.etag || '';
       state.data = payload;
       renderAll();
-    } catch {
-      // keep existing UI on transient reconnects
+    } catch (err) {
+      if (!state.data) {
+        showLoadError(err?.message || '');
+      }
     }
   }
 
   function schedulePoll() {
     clearTimeout(state.timer);
-    const delay = document.hidden ? HIDDEN_POLL_MS : POLL_MS;
+    const delay = document.hidden
+      ? (isRemoteHost() ? REMOTE_HIDDEN_POLL_MS : HIDDEN_POLL_MS)
+      : (isRemoteHost() ? REMOTE_POLL_MS : POLL_MS);
     state.timer = setTimeout(async () => {
-      await poll(false, false);
+      await poll(false, false, false, true);
       schedulePoll();
     }, delay);
   }
@@ -2118,7 +2221,7 @@
     const n = Number(rawVal);
     if (Number.isFinite(n) && n >= 0.1 && n <= 100) {
       state.fxRate = Math.round(n * 10000) / 10000;
-      localStorage.setItem('agy_pilot_fx', String(state.fxRate));
+      savePref('fxRate', state.fxRate, 'agy_pilot_fx');
     }
     state.fxEditing = false;
     renderAll();
@@ -2127,6 +2230,13 @@
   }
 
   // ---------- Event Listeners ----------
+  $('load-retry-btn')?.addEventListener('click', async () => {
+    $('load-error')?.classList.add('hidden');
+    $('loading')?.classList.remove('hidden');
+    state.etag = '';
+    await poll(true, true, !state.hasStoredPeriod);
+  });
+
   $('refresh-btn').addEventListener('click', async () => {
     $('refresh-btn').classList.add('spinning');
     state.etag = '';
@@ -2212,7 +2322,7 @@
   $('scope-select').addEventListener('change', (e) => {
     const val = e.target.value || 'auto';
     state.usageScope = val;
-    localStorage.setItem('agy_pilot_v3_scope', val);
+    savePref('usageScope', val, 'agy_pilot_v3_scope');
     state.usageFamily = '';
     state.etag = '';
     poll(true, false, true);
@@ -2301,7 +2411,7 @@
     const curBtn = e.target.closest('[data-currency]');
     if (curBtn) {
       state.currency = curBtn.dataset.currency;
-      localStorage.setItem('agy_pilot_currency', state.currency);
+      savePref('currency', state.currency, 'agy_pilot_currency');
       state.fxEditing = false;
       renderAll();
       return;
@@ -2310,7 +2420,7 @@
     const langBtn = e.target.closest('[data-lang]');
     if (langBtn) {
       state.lang = langBtn.dataset.lang;
-      localStorage.setItem('agy_pilot_lang', state.lang);
+      savePref('lang', state.lang, 'agy_pilot_lang');
       renderAll();
       return;
     }
@@ -2318,7 +2428,7 @@
     const ctxBtn = e.target.closest('[data-ctxview]');
     if (ctxBtn) {
       state.ctxView = ctxBtn.dataset.ctxview;
-      localStorage.setItem('agy_pilot_ctxview', state.ctxView);
+      savePref('ctxView', state.ctxView, 'agy_pilot_ctxview');
       if (state.data) renderContext(state.data.contextSnap, state.data.advisor);
       return;
     }
@@ -2326,7 +2436,8 @@
     const periodBtn = e.target.closest('[data-period]');
     if (periodBtn) {
       state.usagePeriod = periodBtn.dataset.period;
-      localStorage.setItem('agy_pilot_v3_period', state.usagePeriod);
+      state.hasStoredPeriod = true;
+      savePref('usagePeriod', state.usagePeriod, 'agy_pilot_v3_period');
       state.etag = '';
       poll(true, false);
       return;
@@ -2335,7 +2446,7 @@
     const metricBtn = e.target.closest('[data-metric]');
     if (metricBtn) {
       state.usageMetric = metricBtn.dataset.metric;
-      localStorage.setItem('agy_pilot_v3_metric', state.usageMetric);
+      savePref('usageMetric', state.usageMetric, 'agy_pilot_v3_metric');
       if (state.data) renderUsage(state.data.scopedUsage);
       return;
     }
@@ -2352,7 +2463,7 @@
     const bdTabBtn = e.target.closest('[data-bdtab]');
     if (bdTabBtn) {
       state.bdTab = bdTabBtn.dataset.bdtab;
-      localStorage.setItem('agy_pilot_bd_tab', state.bdTab);
+      savePref('bdTab', state.bdTab, 'agy_pilot_bd_tab');
       if (state.data) renderBreakdownTable(state.data.scopedUsage);
       return;
     }
@@ -2369,9 +2480,9 @@
     const pickScopeRow = e.target.closest('[data-pick-scope]');
     if (pickScopeRow) {
       state.usageScope = pickScopeRow.dataset.pickScope;
-      localStorage.setItem('agy_pilot_v3_scope', state.usageScope);
+      savePref('usageScope', state.usageScope, 'agy_pilot_v3_scope');
       state.bdTab = 'model';
-      localStorage.setItem('agy_pilot_bd_tab', 'model');
+      savePref('bdTab', 'model', 'agy_pilot_bd_tab');
       state.usageFamily = '';
       state.etag = '';
       poll(true, false, true);
@@ -2405,18 +2516,43 @@
     });
   }
 
+  async function hydrateBackendPrefs() {
+    try {
+      const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
+      const res = await f('/api/prefs', { method: 'GET' });
+      if (!res.ok) return;
+      const json = await res.json();
+      const p = json?.prefs;
+      if (!p || typeof p !== 'object') return;
+      if (!lsGet('agy_pilot_lang') && (p.lang === 'zh' || p.lang === 'en')) state.lang = p.lang;
+      if (!lsGet('agy_pilot_currency') && (p.currency === 'cny' || p.currency === 'usd')) state.currency = p.currency;
+      if (!lsGet('agy_pilot_fx') && Number.isFinite(Number(p.fxRate))) state.fxRate = Number(p.fxRate);
+      if (!lsGet('agy_pilot_ctxview') && (p.ctxView === 'bar' || p.ctxView === 'grid')) state.ctxView = p.ctxView;
+      if (!lsGet('agy_pilot_v3_scope') && typeof p.usageScope === 'string' && p.usageScope) state.usageScope = p.usageScope;
+      if (!lsGet('agy_pilot_v3_period') && ['24h', '7d', '30d', '90d'].includes(p.usagePeriod)) {
+        state.usagePeriod = p.usagePeriod;
+        state.hasStoredPeriod = true;
+      }
+      if (!lsGet('agy_pilot_v3_metric') && (p.usageMetric === 'tokens' || p.usageMetric === 'cost')) state.usageMetric = p.usageMetric;
+      if (!lsGet('agy_pilot_bd_tab') && ['model', 'project', 'session', 'time'].includes(p.bdTab)) state.bdTab = p.bdTab;
+    } catch {
+      // fall back to defaults cleanly
+    }
+  }
+
   (async () => {
     renderHeaderControls();
     renderActionBar(null);
-    if (window.sidecar?.getWorkspaceUris) {
-      try {
-        state.workspaces = await Promise.race([
-          window.sidecar.getWorkspaceUris(),
+    const wsPromise = window.sidecar?.getWorkspaceUris
+      ? Promise.race([
+          window.sidecar.getWorkspaceUris().catch(() => []),
           new Promise((resolve) => setTimeout(() => resolve([]), 500)),
-        ]);
-      } catch {}
-    }
-    await poll(true, false, !storedPeriod);
+        ])
+      : Promise.resolve([]);
+    const [ws] = await Promise.all([wsPromise, hydrateBackendPrefs()]);
+    if (Array.isArray(ws)) state.workspaces = ws;
+    renderHeaderControls();
+    await poll(true, false, !state.hasStoredPeriod);
     schedulePoll();
   })();
 })();

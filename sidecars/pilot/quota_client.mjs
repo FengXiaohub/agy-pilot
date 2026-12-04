@@ -23,12 +23,25 @@ let cachedCatalog = null;
 let catalogAtMs = 0;
 let catalogInFlight = null;
 
+function normalizeDaemonAddr(addr) {
+  return String(addr || '').trim().replace(/^localhost:/i, '127.0.0.1:');
+}
+
 export function discoverLiveDaemons() {
   const results = [];
+  const seen = new Set();
+  const pushDaemon = (addr, csrf) => {
+    const clean = String(addr || '').trim();
+    const norm = normalizeDaemonAddr(clean);
+    if (!clean || !csrf || seen.has(norm)) return;
+    seen.add(norm);
+    results.push({ addr: clean, csrf });
+  };
+
   const envAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
   const envCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
   if (envAddr && envCsrf) {
-    results.push({ addr: envAddr, csrf: envCsrf });
+    pushDaemon(envAddr, envCsrf);
   }
 
   const daemonDir = join(homedir(), '.gemini', 'antigravity', 'daemon');
@@ -60,10 +73,7 @@ export function discoverLiveDaemons() {
         } catch {
           continue;
         }
-        const addr = `127.0.0.1:${port}`;
-        if (!results.some((r) => r.addr === addr)) {
-          results.push({ addr, csrf });
-        }
+        pushDaemon(`127.0.0.1:${port}`, csrf);
       } catch {
         // ignore unreadable hub file
       }

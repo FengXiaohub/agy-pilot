@@ -58,6 +58,7 @@ export const FAMILIES = [
 // Built-in standard (non-promotional) API-equivalent rates (USD per 1M tokens)
 export const RATE_TABLE = {
   'gemini-4-neon': { inPerM: 3, outPerM: 15, crPerM: 0.15, cwPerM: 3 },
+  'gemini-pro-orchestrator-neon': { inPerM: 3, outPerM: 15, crPerM: 0.15, cwPerM: 3 },
   'gemini-4-carbon': { inPerM: 4, outPerM: 20, crPerM: 0.2, cwPerM: 4 },
   'gemini-pro-orchestrator': { inPerM: 4, outPerM: 20, crPerM: 0.2, cwPerM: 4 },
   'gemini-pro-orchestrator-argon': { inPerM: 4, outPerM: 20, crPerM: 0.2, cwPerM: 4 },
@@ -231,7 +232,7 @@ function applyStandardNonPromoOverride(slug, rate) {
   const isCarbonOrArgon =
     s.startsWith('gemini-4-carbon') ||
     s.startsWith('gemini-4-argon') ||
-    s.startsWith('gemini-pro-orchestrator');
+    (s.startsWith('gemini-pro-orchestrator') && !s.includes('neon'));
   if (isCarbonOrArgon && Math.abs(rate.inPerM - 2) < 0.01 && Math.abs(rate.outPerM - 10) < 0.01) {
     return { inPerM: 4, outPerM: 20, crPerM: 0.2, cwPerM: 4 };
   }
